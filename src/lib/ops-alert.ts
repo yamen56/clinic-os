@@ -504,10 +504,20 @@ async function outboxChecks(): Promise<Finding[]> {
  *     time clearing within the hour, unaided.
  *
  * So a transient drop is recorded and not sent. What makes that safe rather than
- * merely quiet is the escalation: a socket still "reconnecting" a full day later
- * is not reconnecting, whatever the column says, and at that point it becomes an
+ * merely quiet is the escalation: a socket still "reconnecting" an hour later is
+ * not reconnecting, whatever the column says, and at that point it becomes an
  * email regardless of status. The quiet window is the difference between a blip
  * and an outage, which is the judgement the old check never made.
+ *
+ * The escalation used to wait a full day, and on 2026-12-01 that was the
+ * difference between knowing and not. WhatsApp refused the worker's client
+ * version (405) from 00:09 to 12:07 UTC: every clinic on the platform was down
+ * for twelve hours, and no email was sent because twelve is less than
+ * twenty-four. A drop that self-heals comes back in seconds, now that the
+ * worker reconnects by reason (worker/wa/reconnect.ts) and does not even mark
+ * the first forty-five seconds (worker/wa/session.ts). A connection that has
+ * not come back in an hour is not going to by itself, and with multi-device
+ * the clinic's phone is not the cause — the worker talks to WhatsApp directly.
  */
 /**
  * Ages are measured from `connected_at` — the last time a socket was actually
@@ -531,9 +541,9 @@ async function outboxChecks(): Promise<Finding[]> {
 /** `qr` / `logged_out`: will not recover without a person, so the fuse is short. */
 const WA_NEEDS_A_PERSON_HOURS = 1;
 /** `disconnected` / `connecting`: below this it is noise, not news. */
-const WA_TRANSIENT_HOURS = 6;
+const WA_TRANSIENT_HOURS = 1 / 3;
 /** Above this, "still reconnecting" has stopped being a credible explanation. */
-const WA_ESCALATE_HOURS = 24;
+const WA_ESCALATE_HOURS = 1;
 
 // Exported for qa-ops-alert, which drives a real session row through each
 // status and age. Going via `collectFindings` would work and would also make
@@ -543,7 +553,7 @@ export async function whatsappChecks(): Promise<Finding[]> {
   const rows = await withSystem(async (c) =>
     (
       await c.query(
-        `select ws.clinic_id, ws.status, coalesce(nullif(cl.name_ar, ''), cl.name) as name, cl.slug,
+        `select ws.clinic_id, ws.status, ws.error, coalesce(nullif(cl.name_ar, ''), cl.name) as name, cl.slug,
                 extract(epoch from (now() - ws.connected_at)) / 3600 as hours, ws.connected_at,
                 coalesce(cl.phone_e164, ou.phone_e164) as phone, ou.full_name as owner
            from whatsapp_sessions ws
@@ -579,8 +589,9 @@ export async function whatsappChecks(): Promise<Finding[]> {
         : `${r.name}: WhatsApp disconnected for ${Math.floor(hours)} hours`,
       detail: stuck
         ? `Session status is "${r.status}". It will not recover on its own.`
-        : `Session status is "${r.status}". Drops that reconnect by themselves are recorded, not sent; ` +
-          `this becomes an email at ${WA_ESCALATE_HOURS} hours, by which point it is not reconnecting.`,
+        : `Session status is "${r.status}"${r.error ? `; the worker last said: ${r.error}` : ""}. ` +
+          `Drops that reconnect by themselves are recorded, not sent; ` +
+          `this becomes an email at ${WA_ESCALATE_HOURS} hour, by which point it is not reconnecting.`,
       impact:
         `Since ${fmtWhen(r.connected_at)}, ${r.name} is neither sending nor receiving WhatsApp: ` +
         "reminders, confirmations and patients' messages have stopped.",
@@ -591,8 +602,11 @@ export async function whatsappChecks(): Promise<Finding[]> {
             "This clears by itself once it reconnects.",
           ]
         : [
-            r.phone ? `Call ${r.owner ?? "the clinic"} on ${r.phone}.` : `Contact ${r.owner ?? "the clinic"}.`,
-            "Ask them to check the clinic's phone has internet and WhatsApp open; if it still does not connect, scan the code again from Settings → WhatsApp.",
+            "Check /admin/monitoring: if every clinic is down at once, the cause is WhatsApp or the worker, not this clinic.",
+            `Read the reason with \`npm run logs -- --filter ${r.clinic_id}\`: 405 is WhatsApp refusing the client version, 403 WhatsApp refusing the number, 440 another connection using the link.`,
+            r.phone
+              ? `If it is only this clinic, call ${r.owner ?? "the clinic"} on ${r.phone} and ask them to scan the code again from Settings → WhatsApp.`
+              : `If it is only this clinic, ask ${r.owner ?? "the clinic"} to scan the code again from Settings → WhatsApp.`,
           ],
       clinic: { name: r.name, slug: r.slug, owner: r.owner, phone: r.phone },
       link: `/admin/clinics/${r.slug}`,

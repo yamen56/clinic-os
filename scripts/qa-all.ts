@@ -100,6 +100,7 @@ const SUITES = [
   ["image: the worker can find everything it imports", "scripts/qa-worker-image.ts"],
   ["whatsapp: session keys survive storage", "scripts/qa-wa-auth-state.ts"],
   ["whatsapp: two workers never share a socket", "scripts/qa-wa-leases.ts"],
+  ["whatsapp: drops come back by reason, quietly", "scripts/qa-wa-reconnect.ts"],
   ["charts: every clinic in its own colour", "scripts/qa-brand-chart.ts"],
   ["requests: one click, one render; a bad link is not found", "scripts/qa-requests.ts"],
 ] as const;

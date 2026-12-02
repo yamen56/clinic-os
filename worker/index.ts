@@ -4,6 +4,7 @@
  * Long-running process — never deploy to serverless.
  */
 import "./env"; // must precede every other import — see worker/env.ts
+import "./quiet-libsignal"; // before Baileys loads; see the file
 
 import { pool } from "./db";
 import { ensureSession, stopSession, sessions } from "./wa/session";

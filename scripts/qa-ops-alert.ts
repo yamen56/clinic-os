@@ -217,7 +217,7 @@ async function main() {
   const { whatsappChecks } = await import("../src/lib/ops-alert");
   const waSaved = (
     await db.query(
-      `select clinic_id, status, desired, connected_at from whatsapp_sessions
+      `select clinic_id, status, desired, connected_at, error from whatsapp_sessions
         where clinic_id in (
           select id from clinics
            where deleted_at is null and subscription_status <> 'suspended')
@@ -250,13 +250,38 @@ async function main() {
     };
     try {
       check("a 10-minute drop is not reported at all", !(await downFor("disconnected", 1 / 6)));
-      const eight = await downFor("disconnected", 8);
-      check("an 8-hour drop is recorded", eight?.severity === "notice", eight?.severity ?? "absent");
-      const aDay = await downFor("disconnected", 30);
+      const half = await downFor("connecting", 0.5);
+      check("a half-hour drop is recorded", half?.severity === "notice", half?.severity ?? "absent");
+      /*
+        2026-12-01: every clinic was down for twelve hours (WhatsApp refusing the
+        client version) and nothing was sent, because the line was at a day.
+      */
+      const twelve = await downFor("connecting", 12);
       check(
-        "a 30-hour drop is no longer 'reconnecting'",
-        aDay?.severity === "urgent",
-        aDay?.severity ?? "absent"
+        "a twelve-hour outage is urgent, not a notice",
+        twelve?.severity === "urgent",
+        twelve?.severity ?? "absent"
+      );
+      const hourAndHalf = await downFor("disconnected", 1.5);
+      check(
+        "an hour and a half is no longer 'reconnecting'",
+        hourAndHalf?.severity === "urgent",
+        hourAndHalf?.severity ?? "absent"
+      );
+      await db.query(`update whatsapp_sessions set error = $2 where clinic_id = $1`, [
+        waSaved.clinic_id,
+        "Reconnecting (attempt 40, WhatsApp refused the client version, code 405)",
+      ]);
+      const said = await downFor("connecting", 2);
+      check(
+        "the alert carries the worker's last reason",
+        !!said?.detail.includes("code 405"),
+        said?.detail.slice(0, 120) ?? "absent"
+      );
+      check(
+        "and does not send anyone to check the clinic's phone",
+        !!said && !said.steps.join(" ").includes("has internet"),
+        said?.steps.join(" | ").slice(0, 160) ?? "absent"
       );
       check("a code shown minutes ago waits out the fuse", !(await downFor("qr", 1 / 6)));
       const qr = await downFor("qr", 3);
@@ -277,9 +302,9 @@ async function main() {
       // Restore before anything else can fail: leaving `desired` true here
       // would have a dev worker try to open a socket for this clinic.
       await db.query(
-        `update whatsapp_sessions set status = $2, desired = $3, connected_at = $4
+        `update whatsapp_sessions set status = $2, desired = $3, connected_at = $4, error = $5
           where clinic_id = $1`,
-        [waSaved.clinic_id, waSaved.status, waSaved.desired, waSaved.connected_at]
+        [waSaved.clinic_id, waSaved.status, waSaved.desired, waSaved.connected_at, waSaved.error]
       );
     }
   }

@@ -15,7 +15,33 @@ export async function useDbAuthState(clinicId: string): Promise<{
   state: AuthenticationState;
   saveCreds: () => Promise<void>;
   clear: () => Promise<void>;
+  /** Resolves once every write asked for so far has reached the database. */
+  flush: () => Promise<void>;
 }> {
+  /*
+    Every write for this clinic goes through one queue, in the order Baileys
+    made it.
+
+    Each write takes its own pooled connection, so two writes issued a moment
+    apart could commit in either order. For `creds` that means an older copy
+    landing on top of a newer one: Baileys saves creds on most events, and the
+    pre-key counters and routing info in it move forward every time. Nothing
+    fails at the moment it happens. The stale copy is read back on the next
+    restart, and the session starts out of step with the phone and with WhatsApp,
+    which shows up as messages that cannot be decrypted, or a clinic asked to
+    scan a QR code again for no visible reason.
+
+    Reads wait for the queue too. A read issued after a write has to see that
+    write, which a separate connection would not guarantee while it is still in
+    flight.
+  */
+  let tail: Promise<void> = Promise.resolve();
+  const enqueue = (work: () => Promise<void>): Promise<void> => {
+    const run = tail.then(work, work);
+    tail = run.catch(() => {});
+    return run;
+  };
+
   const read = async (key: string): Promise<unknown | null> => {
     const found = await readMany([key]);
     return found[key] ?? null;
@@ -33,6 +59,7 @@ export async function useDbAuthState(clinicId: string): Promise<{
    */
   const readMany = async (keys: string[]): Promise<Record<string, unknown>> => {
     if (!keys.length) return {};
+    await tail;
     return withSystem(async (c) => {
       const r = await c.query(
         `select key, value from whatsapp_auth_state where clinic_id = $1 and key = any($2::text[])`,
@@ -64,7 +91,7 @@ export async function useDbAuthState(clinicId: string): Promise<{
     removals: string[]
   ): Promise<void> => {
     if (!upserts.length && !removals.length) return;
-    await withSystem(async (c) => {
+    await enqueue(() => withSystem(async (c) => {
       if (upserts.length) {
         const ks = upserts.map((u) => u.key);
         const vs = upserts.map((u) =>
@@ -84,7 +111,7 @@ export async function useDbAuthState(clinicId: string): Promise<{
           [clinicId, removals]
         );
       }
-    });
+    }));
   };
 
   const write = async (key: string, value: unknown): Promise<void> => {
@@ -131,10 +158,13 @@ export async function useDbAuthState(clinicId: string): Promise<{
   return {
     state,
     saveCreds: () => write("creds", creds),
-    clear: async () => {
-      await withSystem((c) =>
-        c.query(`delete from whatsapp_auth_state where clinic_id = $1`, [clinicId])
-      );
-    },
+    // Queued behind any write still in flight, so a late write cannot put keys back after it.
+    clear: () =>
+      enqueue(async () => {
+        await withSystem((c) =>
+          c.query(`delete from whatsapp_auth_state where clinic_id = $1`, [clinicId])
+        );
+      }),
+    flush: () => tail,
   };
 }

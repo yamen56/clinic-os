@@ -7,16 +7,27 @@
  * is *pinned* to, report SUCCESS, and ship nothing new. So the commit is always
  * named explicitly, and it is read from git rather than typed.
  *
- * Both services are deployed together. They share the repo and the worker
- * applies migrations on boot; deploying one without the other leaves the two
- * halves of the app on different code.
+ * The web app is always deployed. The worker is deployed when the release
+ * changes something it runs, and left running when it does not.
  *
- *   npx tsx scripts/deploy.ts            # deploy HEAD to web + worker
+ * The worker holds every clinic's WhatsApp connection, so each worker deploy
+ * disconnects every clinic for the handover. Of the sixty commits before
+ * 2026-12-02, twenty-three changed nothing the worker runs (a page, a component,
+ * a dictionary it never loads), and every one of those deploys still
+ * disconnected every clinic, to rebuild an image identical to the one already
+ * live. When the worker's code has not changed it is not on "different code" from
+ * the web app; it is on the same code, still running. Anything that cannot be
+ * worked out (the live commit unknown, a failed last deploy, uncommitted work
+ * in the worker's files) deploys it, as before.
+ *
+ *   npx tsx scripts/deploy.ts            # web, plus the worker if it changed
+ *   npx tsx scripts/deploy.ts --all      # both, regardless
  *   npx tsx scripts/deploy.ts --web      # one service only
  *   npx tsx scripts/deploy.ts --worker
  *   npx tsx scripts/deploy.ts --status   # what is live right now
  */
 import { execSync, spawnSync } from "node:child_process";
+import { changesTheWorker, walkWorkerGraph } from "./lib-worker-graph";
 
 process.loadEnvFile(".env.production.local");
 
@@ -83,6 +94,45 @@ function describe(d: Deployment | null): string {
   return `${d.status.padEnd(10)} ${sha}  ${msg}`;
 }
 
+/**
+ * Whether this release changes anything the worker runs, compared with the
+ * commit the worker is running now. Every doubt answers yes.
+ */
+async function workerNeedsDeploy(sha: string, dirty: string): Promise<{ deploy: boolean; reason: string }> {
+  const id = SERVICES.find((s) => s.key === "worker")?.id;
+  if (!id) return { deploy: true, reason: "no worker service id" };
+  const live = await latest(id);
+  const liveSha = live?.meta?.commitHash;
+  if (!live || live.status !== "SUCCESS" || !liveSha) {
+    return { deploy: true, reason: `its latest deployment is ${live?.status ?? "missing"}` };
+  }
+  if (liveSha === sha) return { deploy: false, reason: `it is already on ${sha.slice(0, 7)}` };
+  if (spawnSync("git", ["cat-file", "-e", `${liveSha}^{commit}`]).status !== 0) {
+    return { deploy: true, reason: `its live commit ${liveSha.slice(0, 7)} is not in this clone` };
+  }
+  const graph = walkWorkerGraph();
+  /*
+    The graph is read from the working tree. Uncommitted edits to the worker's
+    own files could make it differ from HEAD's, so in that case it is not
+    trusted.
+  */
+  const dirtyPaths = dirty
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((l) => l.slice(3).split(" -> ").pop()!.replace(/^"|"$/g, ""));
+  const dirtyWorker = changesTheWorker(dirtyPaths, graph);
+  if (dirtyWorker.length) {
+    return { deploy: true, reason: `uncommitted changes in files it runs (${dirtyWorker.slice(0, 3).join(", ")})` };
+  }
+  const changed = sh(`git diff --name-only ${liveSha} ${sha}`).split(/\r?\n/).filter(Boolean);
+  const hits = changesTheWorker(changed, graph);
+  if (!hits.length) {
+    return { deploy: false, reason: `nothing it runs changed since ${liveSha.slice(0, 7)}` };
+  }
+  const list = hits.slice(0, 4).join(", ") + (hits.length > 4 ? `, +${hits.length - 4} more` : "");
+  return { deploy: true, reason: `${hits.length} file(s) it runs changed since ${liveSha.slice(0, 7)}: ${list}` };
+}
+
 async function status() {
   for (const s of SERVICES) {
     if (!s.id) continue;
@@ -134,11 +184,19 @@ async function main() {
     process.exit(1);
   }
 
-  const only = process.argv.includes("--web")
+  let only = process.argv.includes("--web")
     ? ["web"]
     : process.argv.includes("--worker")
       ? ["worker"]
       : ["web", "worker"];
+  if (only.length === 2 && !process.argv.includes("--all")) {
+    const w = await workerNeedsDeploy(sha, dirty);
+    console.log(
+      `worker:  ${w.deploy ? "deploying" : "left running, so WhatsApp stays connected"} — ${w.reason}` +
+        (w.deploy ? "" : " (--all to deploy it anyway)")
+    );
+    if (!w.deploy) only = ["web"];
+  }
   const targets = SERVICES.filter((s) => s.id && only.includes(s.key));
 
   /*
