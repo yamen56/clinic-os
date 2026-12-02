@@ -515,14 +515,20 @@ export default async function DashboardPage({ params }: { params: Promise<{ slug
         straight after the welcome — a doctor between rooms opens this for who
         is next — and the figures follow it.
       */}
+      {/*
+        A container (2026-12-02): the figures count their columns by the room
+        the page actually has, not by the screen's width. The side menu open
+        or folded changes that room by 176px, so the screen's width put four
+        cards in a row too narrow for them, or two in a row twice too wide.
+      */}
       <div className="mt-4 grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
-        <div
-          className={`order-2 grid grid-cols-2 gap-3 lg:order-1 lg:col-span-3 ${cards.length >= 4 ? "xl:grid-cols-4" : cards.length === 3 ? "lg:grid-cols-3" : ""}`}
-          data-figures
-        >
-          {cards.map((card) => (
-            <Figure key={card.key} card={card} />
-          ))}
+        {/* The container holds the figures alone: links, with no fixed layer for its layout containment to catch. */}
+        <div className="@container order-2 lg:order-1 lg:col-span-3">
+          <div className={`grid grid-cols-2 gap-3 ${cards.length >= 4 ? "@4xl:grid-cols-4" : cards.length === 3 ? "@3xl:grid-cols-3" : ""}`} data-figures>
+            {cards.map((card) => (
+              <Figure key={card.key} card={card} />
+            ))}
+          </div>
         </div>
 
         <div className="order-1 lg:order-2 lg:col-span-2">
@@ -670,7 +676,7 @@ function Welcome({
 }) {
   return (
     <section
-      className="welcome-art relative isolate overflow-hidden rounded-card px-4 py-4 text-white ring-1 ring-white/5 sm:px-5 sm:py-6 md:px-8 md:pb-6 md:pt-7"
+      className="welcome-art relative isolate overflow-hidden rounded-card px-4 py-4 text-white ring-1 ring-white/5 sm:px-5 sm:py-6 lg:px-8 lg:pb-6 lg:pt-7"
       data-welcome
     >
       <div className="flex items-start justify-between gap-5">
@@ -690,10 +696,17 @@ function Welcome({
         reaches Appointments and Patients. On a desk, the day's line beside
         the shortcuts.
       */}
-      <div className="mt-6 flex items-end gap-6 max-sm:hidden">
-        <div className="min-w-0 flex-1">{strip}</div>
+      {/*
+        The day's line keeps room enough to read its hours (2026-12-02): when
+        the shortcuts do not fit beside it — a tablet, or the side menu open on
+        a small laptop — they go to a line of their own under it, rather than
+        squeezing it to nothing or running off the banner's edge.
+      */}
+      <div className="@container mt-6 flex flex-wrap items-end gap-x-6 gap-y-4 max-sm:hidden" data-welcome-foot>
+        <div className="min-w-[16rem] flex-[1_1_16rem]">{strip}</div>
         {actions.length > 0 && (
-          <div className="flex shrink-0 flex-wrap justify-end gap-2" data-shortcuts={actions.length}>
+          /* Too narrow a banner for a row of four (a tablet with the menu open): two by two, even, not three and an orphan. */
+          <div className="grid w-full grid-cols-2 gap-2 @xl:flex @xl:w-auto @xl:max-w-full @xl:flex-wrap" data-shortcuts={actions.length}>
             {actions}
           </div>
         )}

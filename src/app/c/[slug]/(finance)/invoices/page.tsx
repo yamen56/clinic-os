@@ -336,7 +336,8 @@ export default async function InvoicesPage({
           )
         ) : (
           <Card>
-            <ul className="divide-y divide-line">
+            {/* A container (2026-12-02): a row takes its desk columns when the list has the room for them, not when the screen does — with the side menu open on a tablet the columns left the patient's name no room at all. */}
+            <ul className="@container divide-y divide-line">
               {data.invoices.map((inv) => {
                 const total = Number(inv.total);
                 const paid = Number(inv.amount_paid);
@@ -361,10 +362,10 @@ export default async function InvoicesPage({
                     */}
                     <Link
                       href={`${base}/${inv.id}`}
-                      className="flex items-center gap-x-3 gap-y-1 px-4 py-3 transition-colors hover:bg-sunken max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-4 sm:px-5"
+                      className="flex items-center gap-x-3 gap-y-1 px-4 py-3 transition-colors hover:bg-sunken @max-2xl:grid @max-2xl:grid-cols-[minmax(0,1fr)_auto] @2xl:gap-4 @2xl:px-5"
                     >
                       <span
-                        className="order-3 min-w-0 justify-self-start truncate text-[0.75rem] text-ink-500 tnum sm:order-none sm:w-36 sm:shrink-0 sm:text-sm sm:font-semibold sm:text-ink-900"
+                        className="order-3 min-w-0 justify-self-start truncate text-[0.75rem] text-ink-500 tnum @2xl:order-none @2xl:w-36 @2xl:shrink-0 @2xl:text-sm @2xl:font-semibold @2xl:text-ink-900"
                         dir="ltr"
                       >
                         {String(inv.number)}
@@ -375,15 +376,15 @@ export default async function InvoicesPage({
                         title shortens rather than widening the row — the same
                         rule the rest of this list already follows.
                       */}
-                      <span className="order-1 flex min-w-0 flex-1 items-baseline gap-2 sm:order-none">
-                        <span className="truncate text-sm font-medium sm:font-normal">{String(inv.patient_name)}</span>
+                      <span className="order-1 flex min-w-0 flex-1 items-baseline gap-2 @2xl:order-none">
+                        <span className="truncate text-sm font-medium @2xl:font-normal">{String(inv.patient_name)}</span>
                         {inv.title ? (
                           <span className="truncate text-[0.8125rem] text-ink-400">
                             {String(inv.title)}
                           </span>
                         ) : null}
                       </span>
-                      <span className="hidden text-[0.8125rem] text-ink-400 sm:block">
+                      <span className="hidden text-[0.8125rem] text-ink-400 @2xl:block">
                         {inv.issue_day ? fmtDateOnly(String(inv.issue_day), locale) : fmtDate(String(inv.created_at), tz, locale)}
                       </span>
                       {/*
@@ -392,7 +393,7 @@ export default async function InvoicesPage({
                         reception cannot act on — what they need to say on the
                         phone is how much is still owed.
                       */}
-                      <span className="order-2 shrink-0 text-end sm:order-none sm:w-32">
+                      <span className="order-2 shrink-0 text-end @2xl:order-none @2xl:w-32">
                         <span className="block text-sm font-semibold tnum">
                           {fmtMoney(partial ? paid : total, access.clinic.currency, locale)}
                         </span>
@@ -405,7 +406,7 @@ export default async function InvoicesPage({
                           </span>
                         )}
                       </span>
-                      <span className="order-4 shrink-0 text-end sm:order-none sm:w-28">
+                      <span className="order-4 shrink-0 text-end @2xl:order-none @2xl:w-28">
                         <Badge status={invStatus[String(inv.status)] ?? "neutral"}>
                           {(t.invoices.statuses as Record<string, string>)[String(inv.status)]}
                         </Badge>

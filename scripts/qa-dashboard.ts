@@ -350,16 +350,31 @@ async function main() {
     await land(p3, `${BASE}/c/${slug}`);
     const docFigures = (await p3.locator("[data-figures] [data-figure]").evaluateAll((els) => els.map((e) => e.getAttribute("data-figure")))).join(",");
     check("a doctor's figures are their own day", docFigures === "my-today,waiting-for-me,next-patient,my-month", docFigures);
-    check("their patients today: the two not cancelled", (await p3.locator('[data-figure="my-today"]').innerText()).includes("2"), await p3.locator('[data-figure="my-today"]').innerText());
+    /*
+      The doctor's own today, counted from the database like the owner's above:
+      early in a month the "earlier this month" visits are clamped onto today
+      (on the 2nd, four of them), so a hard-coded 2 failed for days each month.
+    */
+    const docToday = String(
+      (
+        await db.query(
+          `select count(*)::int as n from appointments
+            where clinic_id = $1 and doctor_member_id = $2 and status <> 'cancelled'
+              and (starts_at at time zone $3)::date = (now() at time zone $3)::date`,
+          [clinicId, doctor, TZ]
+        )
+      ).rows[0].n
+    );
+    check("their patients today: the ones not cancelled", (await p3.locator('[data-figure="my-today"]').innerText()).includes(docToday), `${docToday} · ${await p3.locator('[data-figure="my-today"]').innerText()}`);
     check("their month: four completed visits", /\b4\b/.test(await p3.locator('[data-figure="my-month"]').innerText()), await p3.locator('[data-figure="my-month"]').innerText());
     check(
       "the line under the greeting counts their patients",
-      (await p3.locator("[data-welcome]").innerText()).includes(ar.dashboard.doctorLine.replace("{n}", "2")),
+      (await p3.locator("[data-welcome]").innerText()).includes(ar.dashboard.doctorLine.replace("{n}", docToday)),
       (await p3.locator("[data-welcome]").innerText()).replace(/\s+/g, " ")
     );
     check("confirming and chasing invoices are not theirs", (await p3.locator("[data-needs-row]").count()) === 0, "");
     check("no takings on a doctor's page", (await p3.locator('[data-figure="collected-today"]').count()) === 0, "");
-    check("their strip shows their two bookings", (await p3.locator("[data-day-dot]").count()) === 2, String(await p3.locator("[data-day-dot]").count()));
+    check("their strip shows their bookings", String(await p3.locator("[data-day-dot]").count()) === docToday, `${docToday} · ${await p3.locator("[data-day-dot]").count()}`);
     await ctx3.close();
 
     /* ====================================================== the phone */

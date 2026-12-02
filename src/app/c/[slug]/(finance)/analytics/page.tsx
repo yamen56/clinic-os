@@ -185,7 +185,8 @@ export default async function FinanceAnalyticsPage({
   const trendSub = period.bucket === "day" ? F.byDay : period.bucket === "month" ? F.byMonth : F.byYear;
 
   return (
-    <div data-finance-analytics>
+    /* A container (2026-12-02): the cards share rows when the page has the room, not when the screen does — with the side menu open on a tablet the payment methods card was squeezed until "نقداً" read "ن.". */
+    <div className="@container" data-finance-analytics>
       <PageHeader
         title={F.title}
         sub={
@@ -228,8 +229,8 @@ export default async function FinanceAnalyticsPage({
         month should read as a short page, not as six boxes each saying so. The
         chart stays, because "nothing came in" is itself the answer.
       */}
-      <div className="mb-4 grid gap-4 lg:grid-cols-3">
-        <Card className={a.methods.length > 0 ? "lg:col-span-2" : "lg:col-span-3"}>
+      <div className="mb-4 grid gap-4 @4xl:grid-cols-3">
+        <Card className={a.methods.length > 0 ? "@4xl:col-span-2" : "@4xl:col-span-3"}>
           <CardHeader title={F.trendTitle} sub={trendSub} />
           <div className="px-5 py-4">
             {a.collected > 0 ? (
@@ -261,8 +262,8 @@ export default async function FinanceAnalyticsPage({
       </div>
 
       {a.spend && a.spend.total > 0 && (
-        <div className="mb-4 grid gap-4 lg:grid-cols-3">
-          <Card className="lg:col-span-2">
+        <div className="mb-4 grid gap-4 @4xl:grid-cols-3">
+          <Card className="@4xl:col-span-2">
             <CardHeader title={F.spentTitle} sub={trendSub} />
             <div className="px-5 py-4">
               <ColumnChart data={trend(a.spend.series)} label={`${F.spentTitle}, ${trendSub}`} locale={intl} currency={currency} />
@@ -287,7 +288,7 @@ export default async function FinanceAnalyticsPage({
         </div>
       )}
 
-      <div className={`mb-4 grid items-start gap-4 lg:grid-cols-2 ${thirdRow === 3 ? "xl:grid-cols-3" : ""}`}>
+      <div className={`mb-4 grid items-start gap-4 @2xl:grid-cols-2 ${thirdRow === 3 ? "@4xl:grid-cols-3" : ""}`}>
         {a.spend && (
           <Card>
             <CardHeader title={t.earnings.whatTheClinicKept} />
@@ -375,8 +376,8 @@ export default async function FinanceAnalyticsPage({
       </Card>
 
       {/* What is owed is today's fact, not the period's — said in the card, so the chips above are not read into it. */}
-      <div className="grid items-start gap-4 lg:grid-cols-2">
-        <Card className={a.owed.invoices === 0 ? "lg:col-span-2" : ""}>
+      <div className="grid items-start gap-4 @2xl:grid-cols-2">
+        <Card className={a.owed.invoices === 0 ? "@2xl:col-span-2" : ""}>
           <CardHeader title={F.owed} sub={F.owedSub} />
           {a.owed.invoices === 0 ? (
             <div className="px-5 py-4">

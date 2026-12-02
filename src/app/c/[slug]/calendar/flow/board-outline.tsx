@@ -19,8 +19,9 @@ export function BoardOutline() {
   // Cards per column: uneven, so it reads as a day rather than a table not yet loaded.
   const cards = [2, 1, 3, 1];
   return (
-    <div aria-busy="true" data-board-outline>
-      <div className="mb-4 grid grid-cols-3 gap-2 lg:grid-cols-6">
+    <div className="@container" aria-busy="true" data-board-outline>
+      <div className="@container mb-4">
+      <div className="grid grid-cols-3 gap-2 @3xl:grid-cols-6">
         {Array.from({ length: 6 }).map((_, i) => (
           <div key={i} className="rounded-card border border-line bg-surface p-3 shadow-card">
             <Skeleton className="h-3.5 w-16 max-w-full" />
@@ -28,14 +29,15 @@ export function BoardOutline() {
           </div>
         ))}
       </div>
+      </div>
 
       {/* On a phone, the switcher between the four columns. */}
-      <Skeleton className="mb-3 h-12 w-full rounded-full md:hidden" />
+      <Skeleton className="mb-3 h-12 w-full rounded-full @xl:hidden" />
 
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-3 @xl:grid-cols-2 @min-[60rem]:grid-cols-4">
         {cards.map((n, col) => (
           // One column on a phone, two on a tablet, all four from xl.
-          <div key={col} className={`rounded-card bg-sunken/70 p-2 ${col === 0 ? "" : col === 1 ? "max-md:hidden" : "max-xl:hidden"}`}>
+          <div key={col} className={`rounded-card bg-sunken/70 p-2 ${col === 0 ? "" : col === 1 ? "@max-xl:hidden" : "@max-[60rem]:hidden"}`}>
             <Skeleton className="mb-3 ms-1.5 mt-1 h-4 w-24" />
             <div className="grid gap-2">
               {Array.from({ length: n }).map((_, i) => (

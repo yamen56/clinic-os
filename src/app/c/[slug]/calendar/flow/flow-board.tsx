@@ -31,10 +31,10 @@ const columnOf: Partial<Record<FlowStage, Column>> = {
   patient moves through them.
 */
 const tabletOrder: Record<Column, string> = {
-  waiting: "md:order-1 xl:order-none",
-  in_room: "md:order-2 xl:order-none",
-  coming: "md:order-3 xl:order-none",
-  finished: "md:order-4 xl:order-none",
+  waiting: "@xl:order-1 @min-[60rem]:order-none",
+  in_room: "@xl:order-2 @min-[60rem]:order-none",
+  coming: "@xl:order-3 @min-[60rem]:order-none",
+  finished: "@xl:order-4 @min-[60rem]:order-none",
 };
 /*
   What dropping a card on another column does (2026-11-02): forward is the
@@ -206,7 +206,15 @@ export function FlowBoard({
     }`;
 
   return (
-    <div className="grid grid-cols-1 gap-4" data-flow-board data-dragging={drag?.id} data-drag-over={drag?.over ?? undefined}>
+    /*
+      A container (2026-12-02): the board lays out by the room it has, not the
+      screen — one column at a time behind the switcher under ~576px, two by two
+      from there, all four from 960px. With the side menu open on a tablet the
+      screen said "two columns" into 460px, and cards lost their names. The drag
+      ghost is appended to <body>, so the container's layout containment does
+      not catch it; the sheets are portalled.
+    */
+    <div className="@container grid grid-cols-1 gap-4" data-flow-board data-dragging={drag?.id} data-drag-over={drag?.over ?? undefined}>
       {/*
         Whose patients. Everybody starts on the whole clinic and has the same
         chips; a doctor's own is Mine, first after Everyone, rather than their
@@ -245,8 +253,9 @@ export function FlowBoard({
         )}
       </div>
 
-      {/* The day in six numbers. */}
-      <div className="grid grid-cols-3 gap-2 lg:grid-cols-6" data-flow-summary>
+      {/* The day in six numbers: six across when the board has the room (a container, 2026-12-02), three and three when it does not — the side menu open on a tablet cut their words. */}
+      <div className="@container">
+      <div className="grid grid-cols-3 gap-2 @3xl:grid-cols-6" data-flow-summary>
         <Stat label={t.flow.expected} value={cols.coming.length} icon={CalendarClock} />
         <Stat
           label={t.flow.waitingNow}
@@ -263,6 +272,7 @@ export function FlowBoard({
         <Stat label={t.flow.didntCome} value={noShows.length} icon={UserX} />
         <Stat label={t.flow.late} value={late} icon={Clock} alert={late > 0} title={t.flow.lateNote.replace("{n}", String(LATE_GRACE_MIN))} />
       </div>
+      </div>
 
       <RoomsStrip slug={slug} rooms={rooms} appts={today} nowMs={nowMs} tz={tz} canSetUp={caps.settingsRooms} />
 
@@ -270,8 +280,8 @@ export function FlowBoard({
         <EmptyState icon={<CalendarCheck />} title={t.flow.emptyToday} body={t.flow.emptyTodayBody} />
       ) : (
         <>
-          {/* Phone: one column at a time. */}
-          <div className="grid grid-cols-4 gap-1 rounded-full bg-ink-900/5 p-1 md:hidden" role="tablist">
+          {/* A narrow board (a phone, or a tablet with the menu open): one column at a time. */}
+          <div className="grid grid-cols-4 gap-1 rounded-full bg-ink-900/5 p-1 @xl:hidden" role="tablist">
             {COLUMNS.map((c) => (
               <button
                 key={c}
@@ -293,13 +303,13 @@ export function FlowBoard({
             ))}
           </div>
 
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4" data-flow-columns>
+          <div className="grid gap-3 @xl:grid-cols-2 @min-[60rem]:grid-cols-4" data-flow-columns>
             {COLUMNS.map((c) => (
               <section
                 key={c}
                 data-flow-column={c}
                 data-drop-col={c}
-                className={`min-w-0 flex-col rounded-card bg-sunken/70 p-2 transition-colors ${tabletOrder[c]} ${activeCol === c ? "flex" : "max-md:hidden md:flex"} ${dropClass(c)}`}
+                className={`min-w-0 flex-col rounded-card bg-sunken/70 p-2 transition-colors ${tabletOrder[c]} ${activeCol === c ? "flex" : "@max-xl:hidden @xl:flex"} ${dropClass(c)}`}
               >
                 <header className="flex items-center gap-2 px-1.5 pb-2 pt-1">
                   {(() => {
@@ -361,7 +371,7 @@ export function FlowBoard({
                 <ChevronDown className={`ms-auto h-4 w-4 text-ink-400 transition-transform ${showNoShows ? "rotate-180" : ""}`} />
               </button>
               {showNoShows && (
-                <div className="grid gap-2 border-t border-line p-2 sm:grid-cols-2 xl:grid-cols-4">
+                <div className="grid gap-2 border-t border-line p-2 @xl:grid-cols-2 @min-[60rem]:grid-cols-4">
                   {noShows.map(({ a, stage }) => (
                     <FlowCard
                       key={a.id}

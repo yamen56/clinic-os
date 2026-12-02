@@ -341,11 +341,15 @@ export function FlowCard({
             {caps.invoices && appt.invoice && (
               <a
                 href={`/c/${slug}/invoices/${appt.invoice.id}?from=board`}
-                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-st-confirmed-soft px-3 text-[0.78125rem] font-semibold text-st-confirmed hover:opacity-90"
+                /* One line, ending in … if the column is narrow: wrapped, the number broke at its hyphens and ran out of the chip (2026-12-02). */
+                className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-full bg-st-confirmed-soft px-3 text-[0.78125rem] font-semibold text-st-confirmed hover:opacity-90"
+                title={(appt.invoice.paid ? t.flow.paidInvoice : t.flow.billedInvoice).replace("{number}", appt.invoice.number)}
                 data-flow-billed={appt.invoice.paid ? "paid" : "billed"}
               >
-                <Check className="h-3.5 w-3.5" />
-                {(appt.invoice.paid ? t.flow.paidInvoice : t.flow.billedInvoice).replace("{number}", appt.invoice.number)}
+                <Check className="h-3.5 w-3.5 shrink-0" />
+                <span className="min-w-0 truncate whitespace-nowrap">
+                  {(appt.invoice.paid ? t.flow.paidInvoice : t.flow.billedInvoice).replace("{number}", appt.invoice.number)}
+                </span>
               </a>
             )}
             {caps.invoices && !appt.invoice && (

@@ -1000,15 +1000,23 @@ export function PatientProfile(props: {
           details to edit, then the rest.
         */}
         {tab === "overview" && (
-          <div className="grid gap-4 lg:grid-cols-3" data-overview>
-            <div className="grid gap-4 max-lg:contents lg:col-span-2">
+          /*
+            A container (2026-12-02): three columns when the file itself has the
+            room, not when the screen does — the side menu open on a 1024px screen
+            left the side column 229px and its cards ran off the page. Nothing in
+            the overview draws a fixed layer of its own (its sheets and dialogs
+            are portalled), so the container's layout containment is safe here.
+          */
+          <div className="@container">
+          <div className="grid gap-4 @4xl:grid-cols-3" data-overview>
+            <div className="grid gap-4 @max-4xl:contents @4xl:col-span-2">
               {/* What has been done, visit by visit, and the way in to record today's: first (Yamen, 2026-11-15). */}
-              <TreatmentCard className="max-lg:order-1" currentVisitId={visitNow?.id ?? null} />
+              <TreatmentCard className="@max-4xl:order-1" currentVisitId={visitNow?.id ?? null} />
               {/* The medical history, for every clinic; its alerts head the file, above the tabs, whatever is first here. */}
-              <div className="max-lg:order-1">
+              <div className="@max-4xl:order-1">
                 <PatientMedical tz={tz} history={medical} onSave={saveMedical} />
               </div>
-              <Card className="p-4 max-lg:order-5 sm:p-5" data-details={detailsOpen ? "open" : "folded"}>
+              <Card className="p-4 @max-4xl:order-5 sm:p-5" data-details={detailsOpen ? "open" : "folded"}>
                 <div className="mb-3 flex items-center justify-between gap-2 sm:mb-4">
                   <h3 className="text-[0.9375rem] font-semibold">{t.patients.overview.details}</h3>
                   {/* On a phone the form folds behind this: the doctor reads the file far more than they edit it. */}
@@ -1198,7 +1206,7 @@ export function PatientProfile(props: {
                 about insurance on every file.
               */}
               {props.insurers.length > 0 && (
-                <div className="max-lg:order-6">
+                <div className="@max-4xl:order-6">
                 <InsuranceCard
                   slug={slug}
                   patientId={p.id}
@@ -1219,7 +1227,7 @@ export function PatientProfile(props: {
                 />
                 </div>
               )}
-              <Card className="p-4 max-lg:order-2 sm:p-5">
+              <Card className="p-4 @max-4xl:order-2 sm:p-5">
                 <h3 className="mb-3 text-[0.9375rem] font-semibold text-ink-900">{t.patients.overview.summary}</h3>
                 <Textarea
                   defaultValue={p.notes_summary}
@@ -1229,7 +1237,7 @@ export function PatientProfile(props: {
                 />
               </Card>
             </div>
-            <div className="grid content-start gap-4 max-lg:contents">
+            <div className="grid content-start gap-4 @max-4xl:contents">
               {/*
                 One switch covering every automation and every campaign.
 
@@ -1247,7 +1255,7 @@ export function PatientProfile(props: {
                 on the one control, rather than in the schema and every query
                 that reads it.
               */}
-              <Card className="p-4 max-lg:order-7 sm:p-5">
+              <Card className="p-4 @max-4xl:order-7 sm:p-5">
                 <div className="flex items-start gap-3">
                   <Toggle
                     checked={!p.automation_opt_out}
@@ -1274,7 +1282,7 @@ export function PatientProfile(props: {
                 screen: without it the line is left out, never drawn as zero.
               */}
               {(caps.invoices || caps.calendar) && (
-                <Card className="max-lg:order-3">
+                <Card className="@max-4xl:order-3">
                   <div className="divide-y divide-line" data-glance>
                     {caps.invoices && (
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5 sm:px-5" data-glance-balance>
@@ -1323,7 +1331,7 @@ export function PatientProfile(props: {
               )}
               {/* Who they come with (0127): booked, reached and paid for together. */}
               <FamilyCard
-                className="max-lg:order-4"
+                className="@max-4xl:order-4"
                 slug={slug}
                 patientId={p.id}
                 patientName={p.full_name}
@@ -1334,7 +1342,7 @@ export function PatientProfile(props: {
                 canBook={caps.calendar}
                 canPay={caps.invoices}
               />
-              <Card className="p-4 max-lg:order-8 sm:p-5">
+              <Card className="p-4 @max-4xl:order-8 sm:p-5">
                 <h3 className="mb-2.5 text-[0.9375rem] font-semibold text-ink-900">
                   {t.patients.overview.recentActivity}
                 </h3>
@@ -1362,6 +1370,7 @@ export function PatientProfile(props: {
                 )}
               </Card>
             </div>
+          </div>
           </div>
         )}
 

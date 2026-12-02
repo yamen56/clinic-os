@@ -115,6 +115,13 @@ export function DayStrip({
   const span = Math.max(60, to - from);
   const pct = (m: number) => Math.min(100, Math.max(0, ((m - from) / span) * 100));
   const nowPct = pct(minuteOfDay(tz, now));
+  /*
+    A marker centred on the very start or end of the span would hang half
+    outside the strip (and past the banner's edge on a narrow tablet). Its
+    centre stops half its own width short of each end: a few pixels of time,
+    never a marker cut in half.
+  */
+  const inside = (p: number, halfPx: number) => `clamp(${halfPx}px, ${p}%, calc(100% - ${halfPx}px))`;
 
   const hours = span / 60;
   const step = hours <= 6 ? 60 : hours <= 12 ? 120 : 180;
@@ -153,12 +160,12 @@ export function DayStrip({
                 ? "bg-amber-400 shadow-[0_0_0_2px_rgb(0_0_0/0.6)]"
                 : "bg-black ring-[1.5px] ring-white/85"
           }`}
-          style={{ insetInlineStart: `${pct(d.min)}%` }}
+          style={{ insetInlineStart: inside(pct(d.min), 4.5) }}
         />
       ))}
       <span
         className="absolute top-[3px] h-3 w-3 -translate-x-1/2 rounded-full bg-white shadow-[0_0_0_3px_rgb(255_255_255/0.18),0_0_14px_rgb(255_255_255/0.7)] rtl:translate-x-1/2"
-        style={{ insetInlineStart: `${nowPct}%` }}
+        style={{ insetInlineStart: inside(nowPct, 6) }}
         data-day-now
         suppressHydrationWarning
       />
