@@ -39,7 +39,9 @@ export default async function BookingSettingsPage({
           nothing because the one service it points at is not bookable online is
           worse than no toggle.
         */
-        `select id, name, name_ar, bookable_online, section_id from services
+        `select id, name, name_ar, bookable_online, section_id, duration_min,
+                online_hours, online_from::text as online_from, online_until::text as online_until
+           from services
           where clinic_id = $1 and active order by sort, name`,
         [access.clinicId]
       )
@@ -69,8 +71,9 @@ export default async function BookingSettingsPage({
       )
     ).rows;
     // What patients may do with their own visit from its link (0115).
+    // The clinic's hours come along to start a service's online times from (0129).
     const changes = (
-      await c.query(`select patient_changes, patient_changes_cutoff_hours from clinics where id = $1`, [access.clinicId])
+      await c.query(`select patient_changes, patient_changes_cutoff_hours, working_hours from clinics where id = $1`, [access.clinicId])
     ).rows[0];
     return { links, doctors, services, sections, questions, patientFields, changes };
   });
@@ -85,6 +88,7 @@ export default async function BookingSettingsPage({
       sections={JSON.parse(JSON.stringify(data.sections))}
       questions={JSON.parse(JSON.stringify(data.questions))}
       patientFields={JSON.parse(JSON.stringify(data.patientFields))}
+      clinicHours={data.changes?.working_hours ?? {}}
       patientChanges={{
         mode: data.changes?.patient_changes ?? "off",
         cutoffHours: Number(data.changes?.patient_changes_cutoff_hours ?? 12),

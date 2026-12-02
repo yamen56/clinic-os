@@ -1,6 +1,6 @@
 import { DateTime } from "luxon";
 import type { PoolClient } from "pg";
-import { effectiveHours, rangesForDay, hmToMin, type WeeklyHours } from "./hours";
+import { effectiveHours, rangesForDay, hmToMin, withinWindow, DAY_KEYS, type WeeklyHours } from "./hours";
 import { freeRoom, loadActiveRooms, suitableRoomsForAll, type Room } from "./rooms";
 
 /** `roomId` is the room the slot would take — null when rooms do not limit this booking. */
@@ -19,6 +19,14 @@ type Inputs = {
   rooms: Room[];
   /** Each candidate doctor's days off in the window (0124), as inclusive yyyy-MM-dd ranges. */
   off: Map<string, [string, string][]>;
+  /**
+   * When the services may be booked online (0129): the weekly times all of them
+   * allow, and the first and last day. Null where nothing narrows it, and always
+   * null for the desk, which books whenever the clinic is open.
+   */
+  window: WeeklyHours | null;
+  firstDay: string | null;
+  lastDay: string | null;
 };
 
 export type AvailabilityOpts = {
@@ -44,6 +52,12 @@ export type AvailabilityOpts = {
    * is busy, with them.
    */
   excludeAppointmentId?: string | null;
+  /**
+   * A booking the patient makes themselves (the booking page, moving their own
+   * visit): each service's online times apply (0129). Left out — the desk, the
+   * calendar — a service is bookable whenever the clinic and doctor are open.
+   */
+  online?: boolean;
 };
 
 /**
@@ -65,13 +79,42 @@ async function loadInputs(
   const serviceIds = [...new Set([serviceId, ...(opts.extraServiceIds ?? [])])];
   const services = (
     await c.query(
-      `select id, duration_min, buffer_after_min, location_kind from services
+      `select id, duration_min, buffer_after_min, location_kind, online_hours,
+              online_from::text as online_from, online_until::text as online_until
+         from services
         where id = any($1::uuid[]) and clinic_id = $2 and active`,
       [serviceIds, clinicId]
     )
-  ).rows as { id: string; duration_min: number; buffer_after_min: number; location_kind: string | null }[];
+  ).rows as {
+    id: string;
+    duration_min: number;
+    buffer_after_min: number;
+    location_kind: string | null;
+    online_hours: WeeklyHours | null;
+    online_from: string | null;
+    online_until: string | null;
+  }[];
   // Every one of them, or nothing: a visit cannot be offered for half of what was asked.
   if (services.length !== serviceIds.length) return null;
+
+  /*
+    Booked by the patient, each service keeps to its own online times (0129).
+    Several in one visit: the times every one of them allows, between the latest
+    first day and the earliest last day.
+  */
+  let window: WeeklyHours | null = null;
+  let firstDay: string | null = null;
+  let lastDay: string | null = null;
+  if (opts.online) {
+    for (const s of services) {
+      if (s.online_hours) {
+        const own: WeeklyHours = Object.fromEntries(DAY_KEYS.map((d) => [d, s.online_hours![d] ?? []]));
+        window = window ? withinWindow(window, own) : own;
+      }
+      if (s.online_from && (!firstDay || s.online_from > firstDay)) firstDay = s.online_from;
+      if (s.online_until && (!lastDay || s.online_until < lastDay)) lastDay = s.online_until;
+    }
+  }
 
   // Candidate doctors: explicit > link restriction > doctors assigned to the service > any active doctor
   let doctors: { id: string; working_hours: WeeklyHours | null; default_room_id: string | null }[];
@@ -153,6 +196,9 @@ async function loadInputs(
     busy,
     rooms,
     off,
+    window,
+    firstDay,
+    lastDay,
   };
 }
 
@@ -170,8 +216,10 @@ function slotsForDay(
 ): SlotResult[] {
   if (opts.blockedDates.includes(day.toISODate()!)) return [];
 
-  const { durMin, bufMin, candidates, useUnassigned, busy, rooms, off } = input;
+  const { durMin, bufMin, candidates, useUnassigned, busy, rooms, off, window } = input;
   const dayKey = day.toISODate()!;
+  // Outside the days a service is booked online (0129), nothing.
+  if ((input.firstDay && dayKey < input.firstDay) || (input.lastDay && dayKey > input.lastDay)) return [];
   const dayStart = day.startOf("day");
   const results: SlotResult[] = [];
   const seen = new Set<string>();
@@ -185,7 +233,9 @@ function slotsForDay(
 
   for (const doc of candidates) {
     if (doc.id && isOffOn(off.get(doc.id), dayKey)) continue;
-    const hours = effectiveHours(opts.clinicHours, doc.working_hours);
+    const open_ = effectiveHours(opts.clinicHours, doc.working_hours);
+    // A whole visit inside the service's online times, not only its start.
+    const hours = window ? withinWindow(open_, window) : open_;
     for (const [open, close] of rangesForDay(hours, day)) {
       let cursor = dayStart.plus({ minutes: hmToMin(open) });
       const rangeEnd = dayStart.plus({ minutes: hmToMin(close) });

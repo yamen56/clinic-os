@@ -48,6 +48,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ bslug: string }
         minNoticeMin: data.link.min_notice_min,
         granularityMin: data.link.slot_granularity_min,
         linkDoctorIds: data.link.doctor_member_ids,
+        online: true,
         fromISO: today.toISODate()!,
         days: Math.min(data.link.max_days_ahead, 60),
       })

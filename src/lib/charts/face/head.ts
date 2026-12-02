@@ -17,8 +17,10 @@
  * changes when the fit is improved.
  */
 
-import type { FaceView } from "./catalog";
+import { ZONE_BY_KEY, zoneAt, zonesOn, type FaceView } from "./catalog";
 import { HEAD_EAR, HEAD_FIT, HEAD_SLICES, HEAD_VIEWS } from "./head-data";
+
+const ZONE_KEYS = new Set(ZONE_BY_KEY.keys());
 
 type Pt = { x: number; y: number };
 const DEG = Math.PI / 180;
@@ -205,36 +207,184 @@ function spotOf(p: { x: number; y: number; v?: FaceView }): Spot {
 
 const SEEN: Map<string, Spot> = new Map();
 
-/**
- * Where a dot marked on one picture is on another, or null when that picture
- * does not see it: the other side of the head, or an ear turned away.
- */
-export function placeOn(p: { x: number; y: number; v?: FaceView }, view: FaceView): Pt | null {
-  const from = p.v ?? "front";
-  if (from === view) return { x: p.x, y: p.y };
-  const key = `${from}:${p.x}:${p.y}`;
+/** The head under a dot, worked out once per dot. */
+function spotFor(p: { x: number; y: number; v?: FaceView }): Spot {
+  const key = `${p.v ?? "front"}:${p.x}:${p.y}`;
   let s = SEEN.get(key);
   if (!s) {
     s = spotOf(p);
     if (SEEN.size > 4000) SEEN.clear();
     SEEN.set(key, s);
   }
+  return s;
+}
+
+/** Where the head model alone draws a spot on a picture; null when that picture does not see it. */
+function modelPlace(s: Spot, view: FaceView, seenAt: number): Pt | null {
   const v = VIEWS[view];
   if ("ear" in s) {
-    const spot = s;
-    const ear = v.ears.find((e) => e.side === spot.ear);
+    const ear = v.ears.find((e) => e.side === s.ear);
     if (!ear) return null;
     const n = ear.rim.length;
-    const [a, b, c] = [ear.bowl, ear.rim[spot.i], ear.rim[(spot.i + 1) % n]];
-    return { x: a.x * spot.b[0] + b.x * spot.b[1] + c.x * spot.b[2], y: a.y * spot.b[0] + b.y * spot.b[1] + c.y * spot.b[2] };
+    const [a, b, c] = [ear.bowl, ear.rim[s.i], ear.rim[(s.i + 1) % n]];
+    return { x: a.x * s.b[0] + b.x * s.b[1] + c.x * s.b[2], y: a.y * s.b[0] + b.y * s.b[1] + c.y * s.b[2] };
   }
-  // The skin faces this picture, or is at its edge (the middle of the face, on both profiles).
   const sl = sliceAt(s.Y);
-  if (facing(sl, s.t, v) < -0.03) return null;
+  if (facing(sl, s.t, v) < seenAt) return null;
   const d = bend(v, s.t, s.Y);
   const at = { x: across(v, sl, s.t) + d.x, y: down(v, s.Y) + d.y };
   // Behind an ear, where the ear stands in front of it.
   const side = s.t > 0 ? "l" : "r";
   if (Math.abs(s.t) > Math.PI / 2 && v.ears.some((e) => e.side === side && onEar(e, at))) return null;
   return at;
+}
+
+/* ── Kept to its part ─────────────────────────────────────────────────────── */
+
+/*
+  Yamen, 2026-12-03: "if I did a treatment on one point of the face I want it to
+  only appear in that exact place when I switch the views, and even if we go to
+  the opposite side of the face I want the point to not be shown because it was
+  not done there … no overlapping, everything in its true place."
+
+  The head model alone put about a third of the dots in another part of the face
+  on another picture, and squeezed the far side of a turned head into a column of
+  dots along its edge. So the model says where in its part a dot is, and the part
+  it was recorded in has the last word:
+
+  - A picture that does not show that part does not draw the dot (the right
+    cheek is not on the left profile, whatever the model thinks).
+  - Skin turned nearly edge-on to a picture is not drawn on it: there every dot
+    lands on the outline, on top of the others. The middle of the face is the
+    exception, drawn on both profiles, on the profile itself.
+  - A dot is always inside its own part, as that picture reads its parts: one
+    the model puts a little outside is drawn at the part's edge, and one the model
+    cannot place (a tap on the far side of a turned head, where the skin is
+    squeezed to a sliver) keeps its place within the part instead.
+*/
+
+/** The parts on the middle line of the head: their middle is on both profiles. */
+const MIDDLE = new Set(["scalp", "forehead", "glabella", "nose", "lips", "chin", "neck", "occipital", "nape"]);
+/** Within this of the middle line, in picture widths (about 3 mm), a spot is on it. */
+const MID_BAND = 0.012;
+/** Skin turned further from a picture than this (about 75°) is edge-on to it and not drawn there. */
+const SEEN_AT = 0.25;
+/** The side of the face a turned picture shows only as a sliver beside the nose: its far side. */
+const FAR_SIDE: Partial<Record<FaceView, -1 | 1>> = { front_left: -1, front_right: 1 };
+/** A tap on skin turned this far from its own picture is too squeezed to say exactly where on the head it is. */
+const FIRM_AT = 0.3;
+
+const OVALS = new Map<FaceView, Map<string, { x: number; y: number; w: number; h: number }>>();
+function ovalOf(zone: string, view: FaceView) {
+  let m = OVALS.get(view);
+  if (!m) {
+    m = new Map(zonesOn(view).map((z) => [z.key, { x: z.x, y: z.y, w: z.w, h: z.h }]));
+    OVALS.set(view, m);
+  }
+  return m.get(zone);
+}
+
+/** On this picture, toward the middle of its part until the picture reads it as that part. */
+function intoPart(at: Pt, zone: string, view: FaceView): Pt {
+  if (zoneAt(at.x, at.y, view) === zone) return at;
+  const o = ovalOf(zone, view)!;
+  for (let i = 1; i <= 24; i++) {
+    const f = i / 24;
+    const q = { x: at.x + (o.x - at.x) * f, y: at.y + (o.y - at.y) * f };
+    if (zoneAt(q.x, q.y, view) === zone) return q;
+  }
+  return { x: o.x, y: o.y };
+}
+
+/** The same place within its part, part to part: for a dot the model cannot place. */
+function withinPart(p: Pt, zone: string, from: FaceView, view: FaceView): Pt {
+  const a = ovalOf(zone, from);
+  const b = ovalOf(zone, view)!;
+  if (!a) return { x: b.x, y: b.y };
+  let u = (p.x - a.x) / (a.w / 2);
+  let w = (p.y - a.y) / (a.h / 2);
+  const r = Math.hypot(u, w);
+  if (r > 0.9) {
+    u *= 0.9 / r;
+    w *= 0.9 / r;
+  }
+  return intoPart({ x: b.x + (u * b.w) / 2, y: b.y + (w * b.h) / 2 }, zone, view);
+}
+
+/** How far outside its part's oval a place is, in the oval's own radii (1 is on its edge). */
+function ovalReach(at: Pt, zone: string, view: FaceView): number {
+  const o = ovalOf(zone, view)!;
+  return Math.hypot((at.x - o.x) / (o.w / 2), (at.y - o.y) / (o.h / 2));
+}
+
+const PLACED: Map<string, Pt | null> = new Map();
+
+/**
+ * Where a dot marked on one picture is on another, or null when that picture
+ * does not show it: another side of the head, a part this picture does not
+ * show, or skin it sees only edge-on.
+ *
+ * `zone` is the part the dot was recorded in (worked out from where it is when
+ * missing). `whole` is work recorded on a whole part, before dots: it is drawn
+ * in the middle of that part on every picture that shows the part.
+ */
+export function placeOn(p: { x: number; y: number; v?: FaceView; zone?: string; whole?: boolean }, view: FaceView): Pt | null {
+  const from = p.v ?? "front";
+  if (from === view && !p.whole) return { x: p.x, y: p.y };
+  const zone = p.zone ?? zoneAt(p.x, p.y, from);
+  const key = `${from}:${p.x}:${p.y}:${zone}:${p.whole ? 1 : 0}>${view}`;
+  if (PLACED.has(key)) return PLACED.get(key)!;
+  const at = place(p, from, zone, view);
+  if (PLACED.size > 8000) PLACED.clear();
+  PLACED.set(key, at);
+  return at;
+}
+
+function place(p: { x: number; y: number; whole?: boolean }, from: FaceView, zone: string | null, view: FaceView): Pt | null {
+  // Without a part (an old point off the face), the model alone.
+  if (!zone || !ZONE_KEYS.has(zone)) return modelPlace(spotFor({ ...p, v: from }), view, -0.03);
+  const target = ovalOf(zone, view);
+  if (!target) return null;
+  if (p.whole) return { x: target.x, y: target.y };
+
+  const s = spotFor({ ...p, v: from });
+  if ("ear" in s) {
+    // An ear's dot is on that ear, and on no picture that does not show it.
+    if (!zone.startsWith("ear_") || `ear_${s.ear}` !== zone) return withinPart(p, zone, from, view);
+    const at = modelPlace(s, view, -0.03);
+    return at && intoPart(at, zone, view);
+  }
+
+  const sl = sliceAt(s.Y);
+  const X = pointOn(sl, s.t)[0];
+  const middle = MIDDLE.has(zone) && Math.abs(X) < MID_BAND;
+  // The model's side of the head, against the part's: a right-hand part is on the patient's right.
+  const side = zone.endsWith("_r") ? -1 : zone.endsWith("_l") ? 1 : 0;
+  const sideAgrees = side === 0 || Math.abs(X) < MID_BAND || Math.sign(X) === side;
+  const firm = !Number.isNaN(s.t) && sideAgrees && facing(sl, s.t, VIEWS[from]) >= FIRM_AT;
+
+  if (!firm) {
+    // Where the tap was is squeezed or on the wrong side by the model's account: keep its place in the part.
+    if (side === 0) {
+      // A middle part shows a side of itself on a profile: not the other side's.
+      if ((view === "left" && X < -MID_BAND) || (view === "right" && X > MID_BAND)) return null;
+    } else if (FAR_SIDE[view] === side) {
+      // Nor is it squeezed onto the sliver a turned head shows of the other side.
+      return null;
+    }
+    return withinPart(p, zone, from, view);
+  }
+
+  /*
+    On the middle line a picture sees the dot when it sees the middle line there:
+    a profile, at its outline. Judged on the line itself, because the lips and the
+    nose are pointed — a tap a hair off the middle is skin already turned away from
+    the other profile, by the model's sums.
+  */
+  if (middle && facing(sl, Math.abs(s.t) < Math.PI / 2 ? 0 : Math.PI, VIEWS[view]) < -0.03) return null;
+  const at = modelPlace(s, view, middle ? -2 : SEEN_AT);
+  if (!at) return null;
+  if (zoneAt(at.x, at.y, view) === zone) return at;
+  // A little outside its part: drawn at its edge. Far outside: the model is lost there; its place in the part.
+  return MIDDLE.has(zone) || ovalReach(at, zone, view) <= 2 ? intoPart(at, zone, view) : withinPart(p, zone, from, view);
 }

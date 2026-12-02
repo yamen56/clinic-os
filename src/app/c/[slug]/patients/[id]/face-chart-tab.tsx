@@ -67,7 +67,7 @@ import type { StockProduct } from "@/lib/charts/face/stock";
 import { PACKAGE_KEY, type PatientPackage } from "@/lib/charts/face/packages";
 import type { MarkEvent } from "@/lib/charts/dental/state";
 import { call, newId, useFaceStore } from "@/components/charts/face/store";
-import { FaceMap, type PastPoint, type PendingPoint } from "@/components/charts/face/face-map";
+import { FaceMap, type PastGroup, type PastPoint, type PendingPoint } from "@/components/charts/face/face-map";
 import { FaceReadyToBill } from "@/components/charts/face/ready-to-bill";
 import { FamilyTag } from "@/components/charts/face/family-tag";
 import { AddTreatment, treatmentsCall } from "@/components/charts/face/add-treatment";
@@ -134,8 +134,8 @@ function FaceChart({ tz, today }: { tz: string; today: string }) {
 
   const [pts, setPts] = useState<PendingPoint[]>([]);
   const sel = useMemo(() => inFaceOrder([...new Set(pts.map((p) => p.zone))].map((zone) => ({ zone }))).map((a) => a.zone), [pts]);
-  // A past spot whose card is open, and whether past spots are drawn at all.
-  const [spot, setSpot] = useState<(PastPoint & { at: { x: number; y: number } }) | null>(null);
+  // The past dot whose card is open (everything done at that place), and whether past spots are drawn at all.
+  const [spot, setSpot] = useState<PastGroup | null>(null);
   // The picture in front of the doctor: the face from the front, or turned.
   const [view, setView] = useState<FaceView>("front");
   const [showPast, setShowPast] = useState(true);
@@ -185,20 +185,26 @@ function FaceChart({ tz, today }: { tz: string; today: string }) {
   }, [s.packages, live]);
 
   /*
-    Every spot recorded, as a dot in its kind of work's colour. Work recorded on a
-    whole part, before dots, is a dot in the middle of that part on the front, so
-    it can still be found and opened.
+    Every spot recorded, as a dot in its kind of work's colour, newest work first
+    (so a place where it was done more than once lists the latest on top). Work
+    recorded on a whole part, before dots, is a dot in the middle of that part on
+    every view that shows the part, so it can still be found and opened.
   */
   const pastPoints = useMemo<PastPoint[]>(
     () =>
       showPast
-        ? live.flatMap((m) =>
-            m.areas.flatMap((a, ai) => {
-              const spots = a.points?.length ? a.points : [centreOf(a.zone)].filter((c) => c !== null);
-              const color = treatmentColor(s.catalog.byKey.get(m.treatmentKey), m.family);
-              return spots.map((p, pi) => ({ key: `${m.id}:${ai}:${pi}`, markId: m.id, zone: a.zone, x: p.x, y: p.y, v: p.v ?? "front", color }));
-            })
-          )
+        ? [...live]
+            .sort((a, b) => (b.doneAt ?? b.createdAt).localeCompare(a.doneAt ?? a.createdAt))
+            .flatMap((m) =>
+              m.areas.flatMap((a, ai) => {
+                const color = treatmentColor(s.catalog.byKey.get(m.treatmentKey), m.family);
+                if (!a.points?.length) {
+                  const c = centreOf(a.zone);
+                  return c ? [{ key: `${m.id}:${ai}:0`, markId: m.id, zone: a.zone, x: c.x, y: c.y, v: c.v, color, whole: true }] : [];
+                }
+                return a.points.map((p, pi) => ({ key: `${m.id}:${ai}:${pi}`, markId: m.id, zone: a.zone, x: p.x, y: p.y, v: p.v ?? "front", color }));
+              })
+            )
         : [],
     [live, showPast, s.catalog]
   );
@@ -612,68 +618,104 @@ function FaceChart({ tz, today }: { tz: string; today: string }) {
   };
 
   /**
-   * What was done at a past spot: the card that opens on the face where the dot is,
-   * toward the middle so it never runs off the picture.
+   * What was done at a past dot: the card that opens on the face where the dot is,
+   * toward the middle so it never runs off the picture. A place worked on more than
+   * once lists each time, newest first.
    */
-  const spotCard = (p: PastPoint & { at: { x: number; y: number } }) => {
-    const m = s.marks.find((x) => x.id === p.markId);
-    if (!m) return null;
-    const area = m.areas.find((a) => a.zone === p.zone);
-    const used = usedOn(m.id);
-    const right = p.at.x > 0.5;
-    const below = p.at.y < 0.55;
+  const spotCard = (g: PastGroup) => {
+    const done = g.items
+      .map((p) => ({ p, m: s.marks.find((x) => x.id === p.markId) }))
+      .filter((d): d is { p: PastPoint; m: FaceMark } => !!d.m);
+    if (!done.length) return null;
+    const first = done[0].p;
+    const right = g.at.x > 0.5;
+    const below = g.at.y < 0.55;
     // Beside the dot, toward the middle, and never past either edge of the picture.
     const w = "min(17rem, 92%)";
+    const seeEntry = (id: string) => {
+      setSpot(null);
+      const el = document.querySelector(`[data-face-history] [data-face-entry="${id}"]`);
+      el?.scrollIntoView({ block: "center", behavior: "smooth" });
+    };
     return (
       <div
-        className="absolute z-[4] rounded-card border border-line bg-surface p-3 text-start shadow-pop"
+        className="absolute z-[4] flex max-h-[min(26rem,70%)] flex-col rounded-card border border-line bg-surface text-start shadow-pop"
         style={{
           width: w,
-          left: `clamp(0px, ${right ? `calc(${p.at.x * 100}% - ${w} - 10px)` : `calc(${p.at.x * 100}% + 10px)`}, calc(100% - ${w}))`,
-          top: `${p.at.y * 100}%`,
+          left: `clamp(0px, ${right ? `calc(${g.at.x * 100}% - ${w} - 10px)` : `calc(${g.at.x * 100}% + 10px)`}, calc(100% - ${w}))`,
+          top: `${g.at.y * 100}%`,
           transform: `translateY(${below ? "10px" : "calc(-100% - 10px)"})`,
         }}
         onClick={(e) => e.stopPropagation()}
-        data-face-spot={m.id}
+        data-face-spot-card={done.length}
       >
-        <div className="flex items-start gap-2">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-1.5 text-[0.875rem] font-semibold">
-              {m.label}
-              {m.detail.variant && <span className="font-normal text-ink-500">· {m.detail.variant.name}</span>}
-            </div>
-            <FamilyTag family={m.family} label={F.families[m.family]} />
+        {done.length > 1 && (
+          <div className="flex items-center gap-2 border-b border-line px-3 py-2">
+            <span className="flex-1 text-[0.78125rem] font-semibold text-ink-500">{F.pastPoints.replace("{n}", String(done.length))}</span>
+            <button type="button" onClick={() => setSpot(null)} aria-label={t.common.close} className="-me-1.5 grid h-8 w-8 shrink-0 place-items-center rounded-full text-ink-500 hover:bg-sunken">
+              <X className="h-4 w-4" />
+            </button>
           </div>
-          <button type="button" onClick={() => setSpot(null)} aria-label={t.common.close} className="-me-1 -mt-1 grid h-8 w-8 shrink-0 place-items-center rounded-full text-ink-500 hover:bg-sunken">
-            <X className="h-4 w-4" />
-          </button>
+        )}
+        <div className="min-h-0 flex-1 divide-y divide-line overflow-y-auto">
+          {done.map(({ p, m }) => {
+            const area = m.areas.find((a) => a.zone === p.zone);
+            const used = usedOn(m.id);
+            return (
+              <div key={p.key} className="p-3" data-face-spot={m.id}>
+                <div className="flex items-start gap-2">
+                  <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: p.color }} aria-hidden />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[0.875rem] font-semibold">
+                      {m.label}
+                      {m.detail.variant && <span className="font-normal text-ink-500">· {m.detail.variant.name}</span>}
+                    </div>
+                    <FamilyTag family={m.family} label={F.families[m.family]} />
+                  </div>
+                  {done.length === 1 && (
+                    <button type="button" onClick={() => setSpot(null)} aria-label={t.common.close} className="-me-1 -mt-1 grid h-8 w-8 shrink-0 place-items-center rounded-full text-ink-500 hover:bg-sunken">
+                      <X className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+                <dl className="mt-2 grid gap-0.5 text-[0.78125rem] text-ink-700">
+                  <div>{fmtDate(m.doneAt ?? m.createdAt, tz, locale)}{m.performedBy ? ` · ${F.by.replace("{name}", m.performedBy.name)}` : ""}</div>
+                  {area && (
+                    <div>
+                      {area.units != null
+                        ? F.unitsHere.replace("{n}", String(area.units)).replace("{area}", ZONE_BY_KEY.get(area.zone)?.en ?? area.zone)
+                        : ZONE_BY_KEY.get(area.zone)?.en}
+                      {area.points && area.points.length > 1 ? ` · ${F.points.replace("{n}", String(area.points.length))}` : ""}
+                    </div>
+                  )}
+                  {used.map((u) => (
+                    <div key={u.productId}>
+                      {u.name}
+                      {u.lots.length ? ` · ${u.lots.join(", ")}` : ""}
+                    </div>
+                  ))}
+                  {m.redoOf && <div className="font-medium text-brand-700">{F.retouch}</div>}
+                  {m.note && <div className="line-clamp-3 whitespace-pre-line text-ink-500">{m.note}</div>}
+                </dl>
+                <button
+                  type="button"
+                  onClick={() => seeEntry(m.id)}
+                  className="mt-2 inline-flex h-8 items-center rounded-full border border-line-strong px-3 text-[0.78125rem] font-semibold hover:bg-sunken"
+                  data-face-spot-entry
+                >
+                  {F.seeEntry}
+                </button>
+              </div>
+            );
+          })}
         </div>
-        <dl className="mt-2 grid gap-0.5 text-[0.78125rem] text-ink-700">
-          <div>{fmtDate(m.doneAt ?? m.createdAt, tz, locale)}{m.performedBy ? ` · ${F.by.replace("{name}", m.performedBy.name)}` : ""}</div>
-          {area && (
-            <div>
-              {area.units != null
-                ? F.unitsHere.replace("{n}", String(area.units)).replace("{area}", ZONE_BY_KEY.get(area.zone)?.en ?? area.zone)
-                : ZONE_BY_KEY.get(area.zone)?.en}
-              {area.points && area.points.length > 1 ? ` · ${F.points.replace("{n}", String(area.points.length))}` : ""}
-            </div>
-          )}
-          {used.map((u) => (
-            <div key={u.productId}>
-              {u.name}
-              {u.lots.length ? ` · ${u.lots.join(", ")}` : ""}
-            </div>
-          ))}
-          {m.redoOf && <div className="font-medium text-brand-700">{F.retouch}</div>}
-          {m.note && <div className="line-clamp-3 whitespace-pre-line text-ink-500">{m.note}</div>}
-        </dl>
-        <div className="mt-2.5 flex flex-wrap gap-1.5">
-          {s.canWrite && (
+        {s.canWrite && (
+          <div className="border-t border-line p-2.5">
             <button
               type="button"
               onClick={() => {
-                const zone = zoneAt(p.x, p.y, p.v);
-                if (zone) addPoint({ x: p.x, y: p.y, zone, v: p.v });
+                const zone = first.whole ? first.zone : zoneAt(first.x, first.y, first.v);
+                if (zone) addPoint({ x: first.x, y: first.y, zone, v: first.v });
               }}
               className="inline-flex h-8 items-center gap-1 rounded-full bg-brand-600 px-3 text-[0.78125rem] font-semibold text-on-brand"
               data-face-spot-again
@@ -681,20 +723,8 @@ function FaceChart({ tz, today }: { tz: string; today: string }) {
               <CornerDownRight className="h-3.5 w-3.5 rtl:-scale-x-100" />
               {F.sameSpot}
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              setSpot(null);
-              const el = document.querySelector(`[data-face-history] [data-face-entry="${m.id}"]`);
-              el?.scrollIntoView({ block: "center", behavior: "smooth" });
-            }}
-            className="inline-flex h-8 items-center rounded-full border border-line-strong px-3 text-[0.78125rem] font-semibold hover:bg-sunken"
-            data-face-spot-entry
-          >
-            {F.seeEntry}
-          </button>
-        </div>
+          </div>
+        )}
       </div>
     );
   };
@@ -778,8 +808,8 @@ function FaceChart({ tz, today }: { tz: string; today: string }) {
             openKey={spot?.key ?? null}
             onPoint={addPoint}
             onRemovePoint={removePoint}
-            onPast={(p, at) => setSpot((cur) => (cur?.key === p.key ? null : { ...p, at }))}
-            labels={{ right: F.patientRight, left: F.patientLeft, removePoint: F.removePoint, pastPoint: F.pastPoint, addPointIn: F.addPointIn }}
+            onPast={(g) => setSpot((cur) => (cur?.key === g.key ? null : g))}
+            labels={{ right: F.patientRight, left: F.patientLeft, removePoint: F.removePoint, pastPoint: F.pastPoint, pastPoints: F.pastPoints, addPointIn: F.addPointIn }}
           >
             {spot && spotCard(spot)}
           </FaceMap>

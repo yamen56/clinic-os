@@ -974,6 +974,8 @@ async function bookAppointment(env: Env, cfg: Record<string, unknown>): Promise<
     minNoticeMin: cfg.within_link_rules ? Math.max(60, Number(link?.min_notice_min) || 0) : 60,
     granularityMin: Number(link?.slot_granularity_min) || 30,
     linkDoctorIds: (cfg.within_link_rules ? (link?.doctor_member_ids ?? []) : []) as string[],
+    // Inside the online booking's rules, each service's online times too (0129).
+    online: !!cfg.within_link_rules,
   };
   const counts = await computeDayCounts(c, { ...opts, fromISO: first.toISODate()!, days: span });
   const part = String(cfg.part_of_day ?? "any");

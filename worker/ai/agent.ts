@@ -290,6 +290,7 @@ export async function respondToConversation(conversationId: string): Promise<voi
           minNoticeMin: link?.min_notice_min ?? 120,
           granularityMin: link?.slot_granularity_min ?? 30,
           linkDoctorIds: link?.doctor_member_ids ?? [],
+          online: true,
         });
 
         if (!slots.length) {

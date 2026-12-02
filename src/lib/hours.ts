@@ -49,6 +49,19 @@ function overlap(a: [string, string][], b: [string, string][]): [string, string]
   return out.sort((x, y) => hmToMin(x[0]) - hmToMin(y[0]));
 }
 
+/**
+ * Hours cut down to a window: the times inside both, day by day.
+ *
+ * Used for a service booked online only at set times (0129). Unlike
+ * `effectiveHours` an empty day in the window is closed, not "no opinion": a
+ * service offered on Tuesdays only is not offered on the other six.
+ */
+export function withinWindow(hours: WeeklyHours, window: WeeklyHours): WeeklyHours {
+  const out: WeeklyHours = {};
+  for (const day of DAY_KEYS) out[day] = overlap(hours[day] ?? [], window[day] ?? []);
+  return out;
+}
+
 function minToHm(min: number): string {
   return `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
 }

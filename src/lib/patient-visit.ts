@@ -177,6 +177,8 @@ function slotOpts(v: VisitRow, rules: VisitRules, minNoticeMin: number): Availab
     granularityMin: rules.slot_granularity_min,
     linkDoctorIds: [],
     excludeAppointmentId: v.id,
+    // The patient moving their own visit keeps to the service's online times (0129).
+    online: true,
   };
 }
 

@@ -24,13 +24,52 @@
   Paper that stays white in the dark theme: the picture has a white ground.
 */
 
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { VIEW_CAPTION, VIEW_NAME, VIEW_SRC, zoneAt, zonesOn, type FaceView } from "@/lib/charts/face/catalog";
 import { placeOn } from "@/lib/charts/face/head";
 
 export type PendingPoint = { x: number; y: number; zone: string; v: FaceView };
-/** A recorded spot, where it was marked, and the colour of its treatment. */
-export type PastPoint = { key: string; markId: string; zone: string; x: number; y: number; v: FaceView; color: string };
+/**
+ * A recorded spot, where it was marked, and the colour of its treatment.
+ * `whole` is work recorded on a whole part, before dots: drawn in that part's middle.
+ */
+export type PastPoint = { key: string; markId: string; zone: string; x: number; y: number; v: FaceView; color: string; whole?: boolean };
+/** Past spots drawn at one place on this picture, as one dot: the work done there, newest first as given. */
+export type PastGroup = { key: string; at: { x: number; y: number }; items: PastPoint[] };
+
+/** The picture's height over its width: a step down is longer than a step across. */
+const TALL = 1264 / 945;
+/** Closer than this, in picture widths (about 8px on a phone), two dots would sit on each other. */
+const TOUCHING = 0.02;
+
+/**
+ * The past spots on a picture, those at one place drawn as one (Yamen, 2026-12-03:
+ * "make sure no overlapping occurs"). A treatment done again goes on the very spots
+ * it went on before, so after a few visits each dot was several, the top one hiding
+ * the rest and the only one a tap could open. Two dots of one entry stay two: they
+ * are two places the needle went, however near.
+ */
+export function groupPast(past: PastPoint[], view: FaceView): PastGroup[] {
+  const groups: PastGroup[] = [];
+  for (const p of past) {
+    const at = placeOn(p, view);
+    if (!at) continue;
+    const g = groups.find(
+      (g) => Math.hypot(g.at.x - at.x, (g.at.y - at.y) * TALL) < TOUCHING && !g.items.some((i) => i.markId === p.markId)
+    );
+    if (g) g.items.push(p);
+    else groups.push({ key: p.key, at, items: [p] });
+  }
+  return groups;
+}
+
+/** A dot in the colours of the work done there: one colour, or a slice of each. */
+function dotFill(items: PastPoint[]): string {
+  const colors = [...new Set(items.map((i) => i.color))];
+  if (colors.length === 1) return colors[0];
+  const step = 360 / colors.length;
+  return `conic-gradient(${colors.map((c, i) => `${c} ${i * step}deg ${(i + 1) * step}deg`).join(", ")})`;
+}
 
 export function FaceMap({
   view,
@@ -52,15 +91,16 @@ export function FaceMap({
   past: PastPoint[];
   /** Whether a past point answers a tap; not while new ones are being placed. */
   pastActive: boolean;
-  /** The past point whose card is open. */
+  /** The past dot whose card is open. */
   openKey: string | null;
   onPoint: (p: PendingPoint) => void;
   onRemovePoint: (index: number) => void;
-  /** `at` is where it is on the picture in front of the doctor. */
-  onPast: (p: PastPoint, at: { x: number; y: number }) => void;
-  labels: { right: string; left: string; removePoint: string; pastPoint: string; addPointIn: string };
+  /** A past dot tapped: everything done at that place, and where it is on the picture in front of the doctor. */
+  onPast: (g: PastGroup) => void;
+  labels: { right: string; left: string; removePoint: string; pastPoint: string; pastPoints: string; addPointIn: string };
   children?: ReactNode;
 }) {
+  const groups = useMemo(() => groupPast(past, view), [past, view]);
   const place = (e: React.MouseEvent<HTMLElement>, box: HTMLElement) => {
     const r = box.getBoundingClientRect();
     const x = (e.clientX - r.left) / r.width;
@@ -104,29 +144,39 @@ export function FaceMap({
           />
         ))}
 
-        {/* Before: what was done where, each spot in the colour of its kind of work. */}
-        {past.map((p) => {
-            const at = placeOn(p, view);
-            if (!at) return null;
-            const open = openKey === p.key;
+        {/* Before: what was done where, each spot in the colour of its kind of work; work at one place is one dot. */}
+        {groups.map((g) => {
+            const open = openKey === g.key;
+            const [first, ...more] = g.items;
+            const fill = dotFill(g.items);
             return (
               <button
-                key={p.key}
+                key={g.key}
                 type="button"
                 tabIndex={pastActive ? 0 : -1}
                 onClick={(e) => {
                   e.stopPropagation();
-                  onPast(p, at);
+                  onPast(g);
                 }}
-                aria-label={labels.pastPoint}
+                aria-label={more.length ? labels.pastPoints.replace("{n}", String(g.items.length)) : labels.pastPoint}
                 className={`absolute grid h-5 w-5 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full ${pastActive ? "" : "pointer-events-none opacity-55"}`}
-                style={{ left: `${at.x * 100}%`, top: `${at.y * 100}%`, zIndex: open ? 3 : 1 }}
-                data-face-past={p.markId}
+                style={{ left: `${g.at.x * 100}%`, top: `${g.at.y * 100}%`, zIndex: open ? 3 : 1 }}
+                data-face-past={first.markId}
+                data-face-past-count={g.items.length}
               >
                 <span
-                  className={`block rounded-full ring-2 ring-white transition-transform ${open ? "h-3.5 w-3.5 scale-125" : "h-2.5 w-2.5"}`}
-                  style={{ background: p.color, boxShadow: open ? `0 0 0 4px ${p.color}55` : undefined }}
+                  className={`block rounded-full ring-2 ring-white transition-transform ${open ? "h-3.5 w-3.5 scale-125" : more.length ? "h-3 w-3" : "h-2.5 w-2.5"}`}
+                  style={{ background: fill, boxShadow: open ? `0 0 0 4px ${first.color}55` : undefined }}
                 />
+                {/* How many were done here, and each one findable by its entry. */}
+                {more.length > 0 && (
+                  <span className="pointer-events-none absolute -end-1.5 -top-1.5 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-[#0b1220] px-[3px] text-[9px] font-bold leading-none text-white tnum">
+                    {g.items.length}
+                  </span>
+                )}
+                {more.map((p) => (
+                  <span key={p.key} className="absolute inset-0 rounded-full" data-face-past={p.markId} aria-hidden />
+                ))}
               </button>
             );
           })}

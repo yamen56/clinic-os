@@ -224,6 +224,7 @@ export default async function PublicBookingPage({
         price: Number(s.price),
         locationKind: s.location_kind,
         sectionId: s.section_id,
+        onlineTimes: { hours: s.online_hours, from: s.online_from, until: s.online_until },
       }))}
       sections={data.sections.map((sec) => ({
         id: sec.id,

@@ -19,7 +19,8 @@ import {
   type Doctor,
   type Slot,
 } from "./booking-parts";
-import { CalendarX, Check, ChevronRight, Clock, MapPin, MessageCircle, Phone, Users, Video } from "lucide-react";
+import { CalendarClock, CalendarX, Check, ChevronRight, Clock, MapPin, MessageCircle, Phone, Users, Video } from "lucide-react";
+import { describeDays, describeHours, type OnlineTimes } from "@/lib/online-times";
 
 type Service = {
   id: string;
@@ -30,6 +31,8 @@ type Service = {
   locationKind: "in_person" | "online";
   /** Null for a service the clinic has not filed under a section. */
   sectionId: string | null;
+  /** When it may be booked online (0129); said under its name when narrowed. */
+  onlineTimes?: OnlineTimes;
 };
 type Section = { id: string | null; name: string; nameAr: string | null; count: number };
 
@@ -223,6 +226,22 @@ export function BookingWizard({
   const consentText = isAr ? copy.consentTextAr || copy.consentText : copy.consentText;
   const fmtLocale = isAr ? "ar-JO-u-nu-latn" : "en-GB";
   const nameOf = (s: { name: string; nameAr: string | null }) => (isAr ? s.nameAr || s.name : s.name);
+  /*
+    When a service is offered only at set times (0129), say so on its card: the
+    patient who sees only Tuesday evenings on the calendar knows why before they
+    look for Saturday morning.
+  */
+  const timesOf = (s: Service) => {
+    if (!s.onlineTimes) return null;
+    const lines = [describeHours(s.onlineTimes.hours, locale), describeDays(s.onlineTimes, locale, { from: t.onlineFrom, until: t.onlineUntil })].filter(Boolean);
+    if (!lines.length) return null;
+    return (
+      <div className="mt-1 flex items-start gap-1.5 text-[0.8125rem] leading-5 text-ink-500 tabular-nums" data-service-times={s.id}>
+        <CalendarClock className="mt-[3px] h-3.5 w-3.5 shrink-0" />
+        <span className="min-w-0">{lines.join(" · ")}</span>
+      </div>
+    );
+  };
   /** Where a number typed without its code is from: the clinic's own country. */
   const homeCountry = countryFromClinic({ timezone: clinic.tz, currency: clinic.currency });
 
@@ -905,6 +924,7 @@ export function BookingWizard({
                             {s.durationMin} {t.duration}
                             {price(s)}
                           </div>
+                          {timesOf(s)}
                         </div>
                         <ChevronRight className="h-5 w-5 shrink-0 text-ink-300 rtl:rotate-180" />
                       </button>
@@ -956,6 +976,7 @@ export function BookingWizard({
                                     {s.durationMin} {t.duration}
                                     {price(s)}
                                   </div>
+                                  {timesOf(s)}
                                 </div>
                               </button>
                             );

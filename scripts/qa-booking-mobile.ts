@@ -268,7 +268,11 @@ async function main() {
     await page.click('button[type="submit"]');
     await page.waitForURL((u) => !u.pathname.includes("login"), { timeout: 90000 });
     await page.goto(`${BASE}/c/${slug}/settings/booking`, { timeout: 120000 });
+    // A tap before the page has hydrated opens nothing.
+    await page.waitForLoadState("networkidle", { timeout: 120000 });
     await page.getByRole("button", { name: /^Edit$|^تعديل$/ }).first().tap({ timeout: 60000 });
+    // How the page looks is the editor's "Page" part (2026-12-03).
+    await page.getByRole("dialog").getByRole("tab", { name: /Page|الصفحة/ }).tap({ timeout: 60000 });
     const sw = page.locator("[data-brand-header]");
     await sw.scrollIntoViewIfNeeded({ timeout: 15000 });
     check("the colour switch is in the link's settings", await sw.isVisible());

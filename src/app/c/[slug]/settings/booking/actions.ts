@@ -5,6 +5,7 @@ import { requireClinic, can } from "@/lib/auth";
 import { inClinic } from "@/lib/clinic-api";
 import { audit } from "@/lib/audit";
 import { QUESTION_TYPES } from "@/lib/booking-intake";
+import { parseOnlineTimes } from "@/lib/online-times";
 import { z } from "zod";
 
 const optional = (max: number) =>
@@ -352,6 +353,46 @@ export async function moveBookingQuestionAction(
     );
     revalidatePath(`/c/${slug}/settings/booking`);
     return {};
+  });
+}
+
+/**
+ * When one service may be booked online (0129): set weekly times, first and
+ * last days, or none of them ("whenever the clinic is open").
+ *
+ * Saved on the service, not on a link: a laser evening is the laser's, on
+ * every link that offers it. Online only — the desk still books it any time.
+ */
+export async function saveServiceOnlineTimesAction(
+  slug: string,
+  serviceId: string,
+  data: unknown
+): Promise<{ ok?: boolean; error?: string }> {
+  const access = await requireClinic(slug);
+  if (!can(access, "settings.booking")) return { error: "forbidden" };
+  if (!z.string().uuid().safeParse(serviceId).success) return { error: "invalid" };
+  const times = parseOnlineTimes(data);
+  if (!times) return { error: "invalid" };
+  return inClinic(access, async (c) => {
+    const r = await c.query(
+      `update services set online_hours = $3::jsonb, online_from = $4::date, online_until = $5::date
+        where id = $1 and clinic_id = $2
+        returning name`,
+      // jsonb is stringified on the way in: an array inside would otherwise go out as a Postgres array literal.
+      [serviceId, access.clinicId, times.hours ? JSON.stringify(times.hours) : null, times.from, times.until]
+    );
+    if (!r.rowCount) return { error: "not_found" };
+    await audit(c, {
+      clinicId: access.clinicId,
+      userId: access.session.user.id,
+      impersonatedBy: access.session.impersonatedBy,
+      action: "service.online_times",
+      entity: "service",
+      entityId: serviceId,
+      detail: { name: r.rows[0].name, ...times },
+    });
+    revalidatePath(`/c/${slug}/settings/booking`);
+    return { ok: true };
   });
 }
 

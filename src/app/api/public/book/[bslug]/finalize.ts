@@ -121,6 +121,7 @@ export async function finalizeBooking(
       minNoticeMin: 0,
       granularityMin: data.link.slot_granularity_min,
       linkDoctorIds: data.link.doctor_member_ids,
+      online: true,
     });
     const match = offered.find((s) => Date.parse(s.startISO) === start.toMillis());
     if (!match) return { error: "slot_taken" };

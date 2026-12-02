@@ -135,6 +135,8 @@ async function main() {
     await page.getByRole("button", { name: /^Edit$|^تعديل$/ }).first().click();
     const linkDialog = page.getByRole("dialog");
     await linkDialog.waitFor({ state: "visible" });
+    // What the page says is the editor's "Page" part (2026-12-03).
+    await linkDialog.getByRole("tab", { name: /^Page$|^الصفحة$/ }).click();
     // By the field's own label, so a reordered dialog does not silently type
     // the headline into whatever input happens to sit at that index.
     await linkDialog

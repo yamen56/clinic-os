@@ -249,6 +249,8 @@ async function main() {
 
       // The editor for the link that already names two doctors.
       await page.getByRole("button", { name: /تعديل|Edit/ }).nth(1).click();
+      // The doctors are in the editor's "Doctors & services" part (2026-12-03).
+      await page.getByRole("dialog").getByRole("tab", { name: /الأطباء والخدمات|Doctors & services/ }).click();
       await page.waitForTimeout(800);
       const dialog = await page.locator("body").innerText();
       check("the label is the plural one", dialog.includes("الأطباء"), "الأطباء");

@@ -52,6 +52,7 @@ const SUITES = [
   ["booking: the clinic's own questions", "scripts/qa-booking-intake.ts"],
   ["booking: settings and the public page, in a browser", "scripts/qa-booking-ui.ts"],
   ["booking: a link that is about one service", "scripts/qa-booking-single-service.ts"],
+  ["booking: a service booked online only at set times", "scripts/qa-service-online-times.ts"],
   ["hours: a doctor cannot open the clinic", "scripts/qa-doctor-hours-bound.ts"],
   ["hours: a doctor keeps their own", "scripts/qa-my-hours.ts"],
   ["stock: what can be deleted, and what cannot", "scripts/qa-stock-delete.ts"],
