@@ -277,14 +277,15 @@ async function linesFor(
  * chart, not free, and not on an invoice that stands. It is billed whole the
  * day it starts; `units` is a bridge's teeth, else 1.
  *
- * `scope` picks the work it reads, both literals written here:
+ * `scope` picks the work it reads, all literals written here:
  *   recent  — finished or stepped on in the last month, for the desk ($1–$3);
- *   patient — one patient's, all of it, for the invoice builder ($4).
+ *   patient — one patient's, all of it, for the invoice builder ($4);
+ *   all     — everything since the clinic began billing, for Reports ($1–$3).
  * $1 the clinic, $2 the tooth order, $3 a doctor's own work only, or null.
  */
-function dueSql(scope: "recent" | "patient"): string {
-  const marksIn = scope === "recent" ? "m.done_at >= clinic.recent" : "m.patient_id = $4";
-  const stepsIn = scope === "recent" ? "s.done_at >= clinic.recent" : "s.patient_id = $4";
+function dueSql(scope: "recent" | "patient" | "all"): string {
+  const marksIn = scope === "recent" ? "m.done_at >= clinic.recent" : scope === "all" ? "m.done_at >= clinic.since" : "m.patient_id = $4";
+  const stepsIn = scope === "recent" ? "s.done_at >= clinic.recent" : scope === "all" ? "s.done_at >= clinic.since" : "s.patient_id = $4";
   return `with clinic as (
        select dental_billing_since as since,
               greatest(dental_billing_since, now() - interval '30 days') as recent
@@ -384,4 +385,56 @@ export async function readyToBillDesk(c: PoolClient, clinicId: string, memberId:
 export async function billableMarks(c: PoolClient, clinicId: string, patientId: string, memberId: string | null): Promise<string[]> {
   const r = await c.query(`${dueSql("patient")} select id from due order by last_at limit 40`, [clinicId, EVERY_TOOTH, memberId, patientId]);
   return r.rows.map((x) => x.id as string);
+}
+
+/** Treatment done and not on an invoice yet, all of it: what Reports counts and lists. */
+export type UnbilledWork = {
+  /** Treatments, a bridge counted once. */
+  count: number;
+  value: number;
+  /** Some of it has no price, so `value` is less than it will be. */
+  unpriced: boolean;
+  patients: number;
+  /** Done more than two days ago — past the visit, so not the desk catching up. */
+  stale: number;
+  /** The patients it waits on, oldest work first. */
+  rows: { patientId: string; name: string; count: number; value: number; unpriced: boolean; lastAt: string }[];
+};
+
+/**
+ * Every treatment done since the clinic began billing from the chart and not
+ * yet on an invoice that stands — the desk's Ready to bill rule (the same
+ * `dueSql`) without its one-month window, so a report can say what was
+ * missed rather than only what is fresh. `memberId` narrows it to one
+ * doctor's own work.
+ */
+export async function unbilledWork(c: PoolClient, clinicId: string, memberId: string | null, limit = 50): Promise<UnbilledWork> {
+  const r = await c.query(
+    `${dueSql("all")}
+     select p.id, p.full_name, count(*)::int as n,
+            coalesce(sum(d.fee * d.units), 0)::float8 as total,
+            bool_or(d.fee is null) as unpriced,
+            max(d.last_at) as last_at,
+            count(*) filter (where d.last_at < now() - interval '2 days')::int as stale
+       from due d join patients p on p.id = d.patient_id and p.merged_into is null
+      group by p.id, p.full_name
+      order by min(d.last_at)`,
+    [clinicId, EVERY_TOOTH, memberId]
+  );
+  const all = r.rows;
+  return {
+    count: all.reduce((s, x) => s + Number(x.n), 0),
+    value: all.reduce((s, x) => s + Number(x.total), 0),
+    unpriced: all.some((x) => !!x.unpriced),
+    patients: all.length,
+    stale: all.reduce((s, x) => s + Number(x.stale), 0),
+    rows: all.slice(0, limit).map((x) => ({
+      patientId: x.id as string,
+      name: x.full_name as string,
+      count: Number(x.n),
+      value: Number(x.total),
+      unpriced: !!x.unpriced,
+      lastAt: new Date(x.last_at).toISOString(),
+    })),
+  };
 }

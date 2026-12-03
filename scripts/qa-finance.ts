@@ -208,7 +208,7 @@ async function main() {
   check(
     "an admin gets every tab",
     financeTabs({ caps: allCaps, hasEarnings: true, fullControl: true }).join() ===
-      "invoices,earnings,expenses,analytics"
+      "invoices,earnings,expenses"
   );
   check(
     "a doctor with a share and nothing else gets only Earnings",
@@ -229,13 +229,9 @@ async function main() {
   check(
     "the clinic's own figures are not a capability anybody can be granted",
     financeTabs({ caps: allCaps, hasEarnings: false, fullControl: false }).join() ===
-      "invoices,expenses,analytics"
-  );
-  check(
-    "and Analytics is not offered to a doctor whose invoices are their own",
-    financeTabs({ caps: allCaps, hasEarnings: false, fullControl: false, ownInvoicesOnly: true }).join() ===
       "invoices,expenses"
   );
+  // Analytics left Finance on 2026-12-03: it is the Money report under Reports (qa-reports).
 
   // ---- the browser -------------------------------------------------------
   const browser = await chromium.launch();
@@ -290,10 +286,11 @@ async function main() {
   await go(`/c/${slug}/invoices`);
   const tabs = await stripTabs();
   check(
-    "the strip carries all four tabs for an admin",
-    ["Invoices & payments", "Analytics", "Earnings", "Expenses"].every((x) => tabs.some((t) => t.includes(x))),
+    "the strip carries the three working tabs for an admin",
+    ["Invoices & payments", "Earnings", "Expenses"].every((x) => tabs.some((t) => t.includes(x))),
     tabs.join(", ")
   );
+  check("and Analytics is no longer one of them — it is the Money report", !tabs.some((t) => t.includes("Analytics")), tabs.join(", "));
   check(
     "and payments are no longer a tab of their own",
     !tabs.some((t) => t.trim() === "Payments"),
@@ -309,11 +306,13 @@ async function main() {
     ["last month's earnings", `/c/${slug}/earnings?m=-1`],
     ["expenses", `/c/${slug}/expenses`],
     ["one invoice", `/c/${slug}/invoices/${mine.id}`],
+    // The old Analytics addresses lead to the Money report (next.config redirects).
     ["analytics", `/c/${slug}/analytics`],
     ["this year's analytics", `/c/${slug}/analytics?p=year`],
-    ["all-time analytics", `/c/${slug}/analytics?p=all`],
-    ["one month's analytics", `/c/${slug}/analytics?p=${DateTime.now().minus({ months: 3 }).toFormat("yyyy-MM")}`],
-    ["a nonsense period, read as this month", `/c/${slug}/analytics?p=13m`],
+    ["the Money report", `/c/${slug}/reports/money`],
+    ["all-time money", `/c/${slug}/reports/money?p=all`],
+    ["one month's money", `/c/${slug}/reports/money?p=${DateTime.now().minus({ months: 3 }).toFormat("yyyy-MM")}`],
+    ["a nonsense period, read as this month", `/c/${slug}/reports/money?p=13m`],
   ] as [string, string][]) {
     const r = await page.goto(`${BASE}${path}`);
     check(`${name} is still at its own URL`, r?.status() === 200, `${r?.status()}`);
@@ -348,7 +347,7 @@ async function main() {
   // The fixture's payments are dated the 10th of this month at noon. Before
   // then "this month so far" has not reached them, and the year is asked instead.
   const landed = DateTime.now().setZone("Asia/Amman") > DateTime.now().setZone("Asia/Amman").startOf("month").plus({ days: 9, hours: 12 });
-  await go(`/c/${slug}/analytics`);
+  await go(`/c/${slug}/reports/money`);
   const adminAnalytics = await mainText();
   check("what was invoiced this month is there", (await figure("invoiced")).includes("817.00"), await figure("invoiced"));
   if (landed) check("and what was collected", (await figure("collected")).includes("817.00"), await figure("collected"));
@@ -489,18 +488,20 @@ async function main() {
     docInvoices.slice(0, 200)
   );
   const docTabs = await stripTabs();
+  check("there is no Analytics tab in Finance for anybody now", !docTabs.some((x) => x.includes("Analytics")), docTabs.join(", "));
+  /*
+    Since 2026-12-03 Money is a report an owner may show a partner doctor:
+    this doctor was ticked it by hand, so the clinic's figures open for them —
+    while their invoice list above stays their own work (migration 0130 cleared
+    the ticks nobody chose).
+  */
+  await go(`/c/${slug}/reports/money`);
   check(
-    "and there is no Analytics tab, though the capability was ticked by hand",
-    !docTabs.some((x) => x.includes("Analytics")),
-    docTabs.join(", ")
+    "a doctor ticked Money reads the clinic's figures in Reports",
+    new URL(page.url()).pathname === `/c/${slug}/reports/money` && (await figure("invoiced")).includes("817.00"),
+    page.url()
   );
-  check("the analytics URL is refused, not just hidden", await refused(`/c/${slug}/analytics`), page.url());
-  const docAnalyticsDoc = await page.content();
-  check(
-    "and none of it reached the page on the way out",
-    !docAnalyticsDoc.includes("QA Dr Other") && !docAnalyticsDoc.includes("817.00"),
-    `${docAnalyticsDoc.length} bytes`
-  );
+  check("but not the doctors' shares, which stay with whoever holds the clinic", !(await mainText()).includes("Doctors' share"));
 
   await go(`/c/${slug}/invoices?tab=payments`);
   const docPayments = await mainText();
@@ -579,15 +580,15 @@ async function main() {
     !recTabs.some((t) => t.includes("Analytics")),
     recTabs.join(", ")
   );
-  check("nor does its URL open for them", await refused(`/c/${slug}/analytics`), page.url());
+  check("nor does the Money report open for them", await refused(`/c/${slug}/reports/money`), page.url());
   const recExport = await page.request.get(`${BASE}/api/c/${slug}/payments/export`);
   check("nor the payments export", recExport.status() === 403, `${recExport.status()}`);
 
   await signIn(emailOf("manager"));
-  await go(`/c/${slug}/analytics`);
+  await go(`/c/${slug}/reports/money`);
   check(
-    "somebody on full access opens Analytics",
-    new URL(page.url()).pathname === `/c/${slug}/analytics` && (await mainText()).includes("Money in"),
+    "somebody on full access opens the Money report",
+    new URL(page.url()).pathname === `/c/${slug}/reports/money` && (await mainText()).includes("Money in"),
     page.url()
   );
 

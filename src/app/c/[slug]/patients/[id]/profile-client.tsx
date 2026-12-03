@@ -1097,7 +1097,7 @@ export function PatientProfile(props: {
                       />
                     </Field>
                   )}
-                  {/* Where they came from (0128) — counted on the analytics page. */}
+                  {/* Where they came from (0128) — counted on the Patients report. */}
                   <ReferralPicker
                     source={p.referral_source}
                     note={p.referral_note}

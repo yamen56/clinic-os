@@ -135,6 +135,26 @@ function auditServerActions(): {
   return { unexplained, exceptionsSeen };
 }
 
+/**
+ * Reports (2026-12-03): every report page opens through the tab gate
+ * (`openReport` / `requireReportTab`) and every report route through
+ * `reportAccess`. A report is the clinic's figures; membership alone opens none.
+ */
+function auditReports(): string[] {
+  const gaps: string[] = [];
+  const walk = (dir: string, file: string, gate: RegExp) => {
+    if (!fs.existsSync(dir)) return;
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p, file, gate);
+      else if (e.name === file && !gate.test(fs.readFileSync(p, "utf8"))) gaps.push(p);
+    }
+  };
+  walk(path.join("src", "app", "c", "[slug]", "reports"), "page.tsx", /\b(openReport|requireReportTab)\(/);
+  walk(path.join("src", "app", "api", "c", "[slug]", "reports"), "route.ts", /\breportAccess\(/);
+  return gaps;
+}
+
 async function main() {
   const db = new Client({ connectionString: PG });
   await db.connect();
@@ -740,11 +760,21 @@ async function main() {
     { isOwner: false, role: "receptionist" }
   );
   check("an explicit denial is still a denial", !explicitlyDenied["invoices.analytics"]);
-  const noInvoices = resolveCapabilities(
-    { level: "custom", caps: { invoices: false, "invoices.analytics": true } },
+  /*
+    Since 2026-12-03 the takings are the Money report and hang off Reports, not
+    Invoices: a partner doctor may read them without the invoice list. They
+    still cannot outlive the section they sit in.
+  */
+  const noReports = resolveCapabilities(
+    { level: "custom", caps: { reports: false, "invoices.analytics": true } },
     { isOwner: false, role: "receptionist" }
   );
-  check("and the totals cannot outlive the section", !noInvoices["invoices.analytics"]);
+  check("and the takings cannot outlive Reports", !noReports["invoices.analytics"]);
+  const partner = resolveCapabilities(
+    { level: "custom", caps: { reports: true, "invoices.analytics": true } },
+    { isOwner: false, role: "doctor" }
+  );
+  check("while a partner doctor may hold them without the invoice list", partner["invoices.analytics"] && !partner.invoices);
 
   // A row written before this model existed still behaves like it used to.
   const legacy = resolveCapabilities({ automations: true }, { isOwner: false, role: "receptionist" });
@@ -850,6 +880,9 @@ async function main() {
     actionAudit.exceptionsSeen === IDENTITY_AUTHORISED.length,
     `${actionAudit.exceptionsSeen} of ${IDENTITY_AUTHORISED.length} still present`
   );
+
+  const reportGaps = auditReports();
+  check("every report page and route names its gate", reportGaps.length === 0, reportGaps.join(", "));
 
   check("no page errors", errors.length === 0, errors.join(" | "));
 

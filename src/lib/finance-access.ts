@@ -2,7 +2,6 @@ import { cache } from "react";
 import { requireClinic, hasFullControl } from "./auth";
 import { inClinic } from "./clinic-api";
 import { memberHasEarnings } from "./earnings";
-import { ownInvoicesOnly } from "./invoice-scope";
 import type { FinanceViewer } from "./finance";
 
 /**
@@ -44,6 +43,5 @@ export const financeViewer = cache(async (slug: string): Promise<FinanceViewer> 
     hasEarnings,
     fullControl: hasFullControl(access),
     hasInsurers,
-    ownInvoicesOnly: ownInvoicesOnly(access),
   };
 });

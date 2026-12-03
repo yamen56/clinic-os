@@ -3,7 +3,7 @@
  *
  *   - The new-patient form asks "كيف عرفوا عنا؟" and keeps the answer.
  *   - The file changes it; a friend's name goes in the note, and both save.
- *   - The analytics page counts new patients and what was collected by source,
+ *   - The Patients report counts new patients and what was collected by source,
  *     a cancelled invoice's payment left out, with "not recorded" for the rest.
  *   - A clinic that has never asked is told how to start.
  *
@@ -116,7 +116,7 @@ async function main() {
     await db.query(`update patients set referral_source = null, referral_note = null where id = $1`, [unknown]);
 
     console.log("\n[the analytics page]");
-    await go(`/c/${slug}/analytics`);
+    await go(`/c/${slug}/reports/patients`);
     const card = page.locator("[data-referral-analytics]");
     await card.waitFor();
     const text = (await card.innerText()).replace(/\s+/g, " ");
@@ -125,7 +125,7 @@ async function main() {
     check("new patients are counted by source", text.includes(R.sources.tiktok) && text.includes(R.newPatients.replace("{n}", "1")), text);
     if (SHOTS) await page.locator("[data-referral-analytics]").screenshot({ path: `${SHOTS}/referral-analytics.png` });
 
-    await go(`/c/${quiet}/analytics`);
+    await go(`/c/${quiet}/reports/patients`);
     await page.locator('[data-referral-analytics="empty"]').waitFor();
     check("a clinic that never asked is told how to start", (await page.locator('[data-referral-analytics="empty"]').innerText()).includes("كيف عرفت عنا"));
   } finally {

@@ -7,14 +7,15 @@ import { owedSql, round2 } from "./invoices";
 import { parsePeriodParam, type Bucket } from "./finance-periods";
 
 /**
- * The clinic's money over a period, for the Analytics tab of Finance.
+ * The clinic's money over a period, for the Money report (Finance → Analytics
+ * until 2026-12-03, now a tab of Reports).
  *
  * Every figure here is clinic-wide, so nothing in this file is safe to call
  * for a member who may not see the takings: the page checks
- * `invoices.analytics` (and that the member's list is not filtered to their
- * own work) before it asks for any of it, and the two halves that answer to
- * other grants — what was spent, and the doctors' shares — are asked for only
- * when `opts` says so. A query that does not run cannot leak.
+ * `invoices.analytics` (lib/reports/access) before it asks for any of it, and
+ * the two halves that answer to other grants — what was spent, and the
+ * doctors' shares — are asked for only when `opts` says so. A query that does
+ * not run cannot leak.
  *
  * Measured the way the rest of the product measures, so a number here is the
  * number the other screens show for the same days:
@@ -236,28 +237,7 @@ export async function financeAnalytics(
     qty: Number(r.qty),
   }));
 
-  /* The work invoiced under each doctor's name — what they billed, not what they are paid. */
-  const doctors = (
-    await c.query(
-      `select cm.id, u.full_name as name, sum(ii.amount)::float8 as amount, count(distinct i.id)::int as invoices
-         from invoice_line_doctors ild
-         join invoice_items ii on ii.id = ild.invoice_item_id
-         join invoices i on i.id = ii.invoice_id
-         join clinic_members cm on cm.id = ild.doctor_member_id
-         join users u on u.id = cm.user_id
-        where ild.clinic_id = $1 and ${RAISED} and i.created_at >= $2 and i.created_at < $3
-        group by cm.id, u.full_name
-       having sum(ii.amount) > 0
-        order by 3 desc
-        limit 8`,
-      [clinicId, from, to]
-    )
-  ).rows.map((r) => ({
-    id: r.id as string,
-    name: r.name as string,
-    amount: Number(r.amount),
-    invoices: Number(r.invoices),
-  }));
+  const doctors = await doctorsInvoiced(c, clinicId, from, to, 8);
 
   /* What is owed is a fact about today, whatever period is on screen. */
   const [owed] = (
@@ -363,7 +343,43 @@ export async function financeAnalytics(
   };
 }
 
-function fill(period: Period, rows: SeriesPoint[]): SeriesPoint[] {
+/** Every bucket of the period with its amount, a quiet one as zero. */
+export function fill(period: Period, rows: SeriesPoint[]): SeriesPoint[] {
   const by = new Map(rows.map((r) => [r.bucket, Number(r.amount)]));
   return bucketsOf(period).map((bucket) => ({ bucket, amount: by.get(bucket) ?? 0 }));
+}
+
+/**
+ * The work invoiced under each doctor's name in [from, to) — what they
+ * billed, not what they are paid. Shared by Money (the top few) and Team
+ * (every doctor). `from`/`to` are UTC instants.
+ */
+export async function doctorsInvoiced(
+  c: PoolClient,
+  clinicId: string,
+  from: string,
+  to: string,
+  limit = 200
+): Promise<{ id: string; name: string; amount: number; invoices: number }[]> {
+  const r = await c.query(
+    `select cm.id, u.full_name as name, sum(ii.amount)::float8 as amount, count(distinct i.id)::int as invoices
+       from invoice_line_doctors ild
+       join invoice_items ii on ii.id = ild.invoice_item_id
+       join invoices i on i.id = ii.invoice_id
+       join clinic_members cm on cm.id = ild.doctor_member_id
+       join users u on u.id = cm.user_id
+      where ild.clinic_id = $1 and i.clinic_id = $1 and i.status <> 'void' and i.credit_note_of is null
+        and i.created_at >= $2 and i.created_at < $3
+      group by cm.id, u.full_name
+     having sum(ii.amount) > 0
+      order by 3 desc
+      limit $4`,
+    [clinicId, from, to, limit]
+  );
+  return r.rows.map((x) => ({
+    id: x.id as string,
+    name: x.name as string,
+    amount: Number(x.amount),
+    invoices: Number(x.invoices),
+  }));
 }

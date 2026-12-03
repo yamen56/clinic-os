@@ -147,6 +147,26 @@ export const CAPABILITIES = [
     face chart (features.ts).
   */
   "stock",
+  /*
+    Reports (2026-12-03): the clinic's figures, read rather than worked.
+
+    The section on its own opens one thing — a doctor's own work ("My work"):
+    their visits, their patients, their treatments, never a colleague's and
+    never the clinic's money. Every doctor starts with it (ROLE_DEFAULTS, and
+    the inheritance rule below for maps written before it existed), because it
+    shows nothing a doctor's own diary and files do not already show them.
+
+    The clinic-wide areas are ticked one by one under it, deliberately: the
+    section switch ticks none of them (`manual` in CAPABILITY_GROUPS). Money is
+    the old `invoices.analytics`, which moved here from under Invoices — so a
+    partner doctor can be shown the clinic's takings without being handed the
+    invoice list, and the person who sees no-shows need not see the money.
+  */
+  "reports",
+  "reports.appointments",
+  "reports.treatments",
+  "reports.team",
+  "reports.messages",
   "campaigns",
   "automations",
   "ai",
@@ -205,7 +225,16 @@ const REQUIRES: Partial<Record<Capability, Capability[]>> = {
   "patients.merge": ["patients"],
   "documents.manage": ["documents"],
   "documents.void": ["documents"],
-  "invoices.analytics": ["invoices"],
+  /*
+    Money is a report (2026-12-03), so it hangs off Reports rather than
+    Invoices: a partner doctor may read the clinic's takings without raising
+    or seeing anybody's invoices.
+  */
+  "invoices.analytics": ["reports"],
+  "reports.appointments": ["reports"],
+  "reports.treatments": ["reports"],
+  "reports.team": ["reports"],
+  "reports.messages": ["reports"],
   "invoices.void": ["invoices"],
   "invoices.history": ["invoices"],
   "insurance.claims": ["insurance"],
@@ -246,7 +275,8 @@ export const ROLE_DEFAULTS: Record<MemberRole, Capability[]> = {
   // A doctor on a revenue share can see what they have earned, and nothing else
   // about the clinic's money. The screen is empty and harmless for a doctor who
   // has no arrangement, so it costs nothing to start on.
-  doctor: ["dashboard", "calendar", "patients", "patients.prescriptions", "patients.charts", "documents", "earnings", "stock"],
+  // Reports on its own is "My work": the doctor's own figures, nothing wider.
+  doctor: ["dashboard", "calendar", "patients", "patients.prescriptions", "patients.charts", "documents", "earnings", "stock", "reports"],
   receptionist: [
     "dashboard",
     "conversations",
@@ -467,6 +497,15 @@ export function resolveCapabilities(
     ["settings.booking", caps.settings],
     ["settings.whatsapp", caps.settings],
     ["settings.tags", caps.settings],
+    /*
+      Reports (2026-12-03) from either of the two things it replaced or adds:
+      whoever could open Finance → Analytics yesterday keeps the takings, which
+      now live under Reports and need it; and a doctor gets "My work", which
+      shows them only their own visits, patients and treatments — nothing a
+      doctor with a diary cannot already read. The clinic-wide areas inherit
+      from nothing: they did not exist, so silence is no.
+    */
+    ["reports", caps["invoices.analytics"] || opts.role === "doctor"],
   ];
   for (const [cap, from] of INHERITED) {
     if (!(cap in ticked) && from) caps[cap] = true;
@@ -536,18 +575,37 @@ export function accessLevelOf(raw: Record<string, unknown> | null | undefined): 
  * `waitlist` is absent on purpose even though `calendar` grants it: it is a
  * worklist inside the calendar, not a place to start the day.
  */
-const LANDING_ORDER: [Capability, string][] = [
-  ["patients", "patients"],
-  ["calendar", "calendar"],
-  ["conversations", "conversations"],
-  ["documents", "documents"],
-  ["invoices", "invoices"],
-  ["expenses", "expenses"],
-  ["campaigns", "campaigns"],
-  ["automations", "automations"],
-  ["ai", "ai"],
-  ["settings", "settings"],
+const LANDING_ORDER: [(caps: CapabilityMap) => boolean, string][] = [
+  [(c) => c.patients, "patients"],
+  [(c) => c.calendar, "calendar"],
+  [(c) => c.conversations, "conversations"],
+  [(c) => c.documents, "documents"],
+  [(c) => c.invoices, "invoices"],
+  [(c) => c.expenses, "expenses"],
+  /*
+    Reports only when a clinic-wide area is held. `reports` alone is a doctor's
+    own work, which needs a member id as well as the switch — a page that has
+    nothing for this member would send them back here, and round it would go.
+  */
+  [(c) => REPORT_AREA_CAPS.some((k) => c[k]), "reports"],
+  [(c) => c.campaigns, "campaigns"],
+  [(c) => c.automations, "automations"],
+  [(c) => c.ai, "ai"],
+  [(c) => c.settings, "settings"],
 ];
+
+/**
+ * The clinic-wide report areas, each one a tick under Reports. Money is the
+ * old `invoices.analytics`, kept under its name because the dashboard, the
+ * payments download and the day-end alert all read it.
+ */
+export const REPORT_AREA_CAPS = [
+  "reports.appointments",
+  "reports.treatments",
+  "invoices.analytics",
+  "reports.team",
+  "reports.messages",
+] as const satisfies readonly Capability[];
 
 /**
  * The first section this access can actually open, as a path under the clinic.
@@ -560,7 +618,7 @@ const LANDING_ORDER: [Capability, string][] = [
  */
 export function landingPathIn(slug: string, caps: CapabilityMap): string {
   if (caps.dashboard) return `/c/${slug}`;
-  for (const [cap, path] of LANDING_ORDER) if (caps[cap]) return `/c/${slug}/${path}`;
+  for (const [held, path] of LANDING_ORDER) if (held(caps)) return `/c/${slug}/${path}`;
   return `/c/${slug}/profile`;
 }
 
@@ -587,6 +645,13 @@ export const CAPABILITY_GROUPS: {
   section: Capability;
   actions: Capability[];
   area: CapabilityArea;
+  /**
+   * Switching the section on ticks none of its actions. For Reports, whose
+   * actions are what the clinic earns and how each doctor performs: a group
+   * switch that quietly handed those out is the trap `invoices.analytics`
+   * already fell into once (DECISIONS #73).
+   */
+  manual?: true;
 }[] = [
   { section: "dashboard", actions: [], area: "daily" },
   { section: "calendar", actions: [], area: "daily" },
@@ -605,13 +670,19 @@ export const CAPABILITY_GROUPS: {
   },
   { section: "documents", actions: ["documents.manage", "documents.void"], area: "daily" },
   { section: "stock", actions: [], area: "daily" },
-  { section: "invoices", actions: ["invoices.history", "invoices.void", "invoices.analytics"], area: "money" },
+  { section: "invoices", actions: ["invoices.history", "invoices.void"], area: "money" },
   { section: "insurance", actions: ["insurance.claims", "insurance.companies"], area: "money" },
   { section: "earnings", actions: [], area: "money" },
   { section: "expenses", actions: [], area: "money" },
   { section: "campaigns", actions: [], area: "growth" },
   { section: "automations", actions: [], area: "growth" },
   { section: "ai", actions: [], area: "growth" },
+  {
+    section: "reports",
+    actions: ["reports.appointments", "reports.treatments", "invoices.analytics", "reports.team", "reports.messages"],
+    area: "admin",
+    manual: true,
+  },
   {
     section: "settings",
     actions: [
@@ -641,7 +712,7 @@ export function withSection(caps: CapabilityMap, section: Capability, on: boolea
   const next = { ...caps, [section]: on };
   if (on) {
     const group = CAPABILITY_GROUPS.find((g) => g.section === section);
-    for (const a of group?.actions ?? []) if (requirementsMet(next, a)) next[a] = true;
+    if (!group?.manual) for (const a of group?.actions ?? []) if (requirementsMet(next, a)) next[a] = true;
   }
   return enforceRequires(next);
 }

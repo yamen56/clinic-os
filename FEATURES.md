@@ -82,7 +82,8 @@ dashboard · conversations · calendar · patients · patients.import · patient
 patients.categories · patients.prescriptions
 documents · documents.manage · documents.void · invoices · invoices.analytics
 earnings · expenses · campaigns · automations · ai · settings · settings.clinic · settings.staff
-settings.support_visits
+settings.support_visits · reports · reports.appointments · reports.treatments · reports.team
+reports.messages
 ```
 
 Two access levels:
@@ -1673,7 +1674,7 @@ takes the notification back. Owner and full access only, like the table itself.
 
 **Who sees the clinic's takings.** `invoices.analytics` gates every clinic-wide money
 figure: the dashboard's revenue tile, its 14-day chart and its "what earns" breakdowns, the
-payments export, and the **Analytics tab** of Finance. It is **off by default for every
+payments export, and the **Money report** (Finance → Analytics until 2026-12-03). It is **off by default for every
 job**, including reception, and it **never inherits** from `invoices` — so a member granted
 Invoices can raise, settle and chase them, and see what one patient owes, without seeing
 what the practice takes. An owner grants it deliberately, per person. `full` access still
@@ -2156,6 +2157,29 @@ a single `pg` client is a no-op — node-pg serializes per connection. Merge the
 separate transactions.)
 
 ---
+
+### Reports (`/reports`, 2026-12-03)
+
+One sidebar section for the clinic's figures, a tab per area, the same period on every tab
+(`?p=month|year|all|YYYY-MM|YYYY`, three presets and a menu). Loaders in `src/lib/reports/`,
+pages in `src/app/c/[slug]/reports/`, one export route `api/c/[slug]/reports/[area]/export`.
+
+| Tab | Who | What |
+|---|---|---|
+| Overview | two or more clinic areas | What needs attention now (`insights.ts`, fixed windows ending today, each with a button to the screen that fixes it), then one card per area |
+| My work | a doctor with `reports` (every doctor by default) | Their own visits, no-shows, patients, diary fill (and the next 14 days), plans with nothing booked, what they did |
+| Appointments | `reports.appointments` | Booked, attended, no-show and cancel rates; visits trend; busy-hours grid; booking sources; who cancels and why; waiting room; how far ahead |
+| Patients | `reports.appointments` | New files, seen, returning, slipping away (180 days); where they came from (0128); age and sex; recalls kept |
+| Treatments | `reports.treatments` | Done (a bridge is one), planned, planned with nothing booked, done and not billed (Ready to bill's rule); labs; paperwork |
+| Money | `invoices.analytics` | The old Analytics page, whole |
+| Team | `reports.team` | A card per doctor (visits, missed, patients, time in room, diary fill, treatments, billed with Money); bookings and payments by person |
+| Messages | `reports.messages` (masked without the inbox) | Sent, delivered, read, failed and why; reply times; reminders vs missed visits; automations; campaigns; AI |
+| Branches | Money in two or more branches | The branches table, following the period |
+
+Rules: the Reports switch in the access editor ticks no area; amounts inside a report show only with Money;
+a name links to the file only with `patients`; downloads carry no phone numbers and name patients only
+with `patients.export` (DECISIONS 166–168). Figures that need the desk's habits (Arrived / In room, marking
+visits) are hidden below ten samples. QA: `scripts/qa-reports.ts`.
 
 ## 18. Notifications & PWA
 

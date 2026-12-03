@@ -4,7 +4,7 @@ import type { CapabilityMap } from "./permissions";
  * Which parts of the money section a member can open.
  *
  * Invoices, Earnings and Expenses were three nav items and are now tabs under
- * one — with Analytics and Claims beside them, and invoices and payments
+ * one — with Claims beside them (Analytics left for Reports on 2026-12-03), and invoices and payments
  * sharing a tab — which turns "can they see it" from independent booleans into
  * one list that three different files have to agree on: the sidebar entry needs
  * the first tab a member can open so it has somewhere to point, the strip needs
@@ -16,7 +16,7 @@ import type { CapabilityMap } from "./permissions";
  * Pure, and importable from a client component: no database, no `next/headers`.
  */
 
-export type FinanceTab = "invoices" | "analytics" | "claims" | "earnings" | "expenses";
+export type FinanceTab = "invoices" | "claims" | "earnings" | "expenses";
 
 export type FinanceViewer = {
   caps: CapabilityMap;
@@ -30,12 +30,6 @@ export type FinanceViewer = {
    * insurers, any more than its patient files ask about cover.
    */
   hasInsurers?: boolean;
-  /**
-   * `ownInvoicesOnly(access)` — a doctor whose list is filtered to their own
-   * work. They get no clinic-wide figures whatever they were ticked, so no
-   * Analytics tab either.
-   */
-  ownInvoicesOnly?: boolean;
 };
 
 /**
@@ -45,7 +39,7 @@ export type FinanceViewer = {
  * must light while they are anywhere in the section, and a member whose first
  * tab is Earnings is still "in Finance" when they are on Expenses.
  */
-export const FINANCE_PREFIXES = ["/invoices", "/analytics", "/claims", "/earnings", "/expenses"] as const;
+export const FINANCE_PREFIXES = ["/invoices", "/claims", "/earnings", "/expenses"] as const;
 
 export function financeHref(slug: string, tab: FinanceTab): string {
   /*
@@ -77,12 +71,10 @@ export function financeTabs(v: FinanceViewer): FinanceTab[] {
   }
   if (v.caps.expenses) out.push("expenses");
   /*
-    The clinic's figures in depth, last (Yamen, 2026-11-15): the working tabs
-    come first and the reading one after them. The same two conditions the page
-    checks for itself — the capability, and a list that is not filtered to one
-    doctor's own work.
+    The clinic's figures in depth were the last tab here until 2026-12-03,
+    when they became the Money report in the Reports section (lib/reports).
+    Finance is the working screens only.
   */
-  if (v.caps["invoices.analytics"] && !v.ownInvoicesOnly) out.push("analytics");
   return out;
 }
 

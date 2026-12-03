@@ -141,7 +141,8 @@ export const CHART_FEATURES: Feature[] = ["dental", "aesthetic"];
  * ring the agency to change a phone number. It is not a module anybody sells.
  */
 const FEATURE_CAPS: Record<Feature, Capability[]> = {
-  conversations: ["conversations"],
+  // The Messages report reads the WhatsApp inbox: no inbox, nothing to report.
+  conversations: ["conversations", "reports.messages"],
   calendar: ["calendar"],
   // Prescriptions go out on WhatsApp under a doctor's name, so they are named
   // here rather than left to the patients gate: a masked module must not leave

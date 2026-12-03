@@ -42,8 +42,15 @@ export function workspacePages(ids: PageIds): [string, string][] {
     // 300px card reached phones. qa-mobile adds lines and measures them too.
     ["finance · new invoice", `${s}/invoices/new`],
     ["finance · payments", `${s}/invoices?tab=payments`],
-    ["finance · analytics", `${s}/analytics`],
-    ["finance · analytics, all time", `${s}/analytics?p=all`],
+    // Reports (2026-12-03): Finance → Analytics became the Money report.
+    ["reports · overview", `${s}/reports`],
+    ["reports · appointments", `${s}/reports/appointments`],
+    ["reports · patients", `${s}/reports/patients`],
+    ["reports · treatments", `${s}/reports/treatments`],
+    ["reports · money", `${s}/reports/money`],
+    ["reports · money, all time", `${s}/reports/money?p=all`],
+    ["reports · team", `${s}/reports/team`],
+    ["reports · messages", `${s}/reports/messages`],
     ["finance · expenses, to pay", `${s}/expenses?view=pay`],
     ["finance · expenses, every month", `${s}/expenses?view=monthly`],
     ["finance · earnings", `${s}/earnings`],

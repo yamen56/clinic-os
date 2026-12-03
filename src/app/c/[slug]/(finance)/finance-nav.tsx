@@ -2,22 +2,20 @@
 
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Banknote, ChartColumn, HandCoins, ReceiptText, ShieldCheck, type LucideIcon } from "lucide-react";
+import { Banknote, HandCoins, ReceiptText, ShieldCheck, type LucideIcon } from "lucide-react";
 import { LinkTabs } from "@/components/ui/misc";
 import { useI18n } from "@/lib/i18n/client";
 import { financeHref, type FinanceTab } from "@/lib/finance";
 
 /** Which tab a path belongs to. */
 function tabOf(pathname: string): FinanceTab {
-  return pathname.includes("/analytics")
-    ? "analytics"
-    : pathname.includes("/claims")
-      ? "claims"
-      : pathname.includes("/earnings")
-        ? "earnings"
-        : pathname.includes("/expenses")
-          ? "expenses"
-          : "invoices";
+  return pathname.includes("/claims")
+    ? "claims"
+    : pathname.includes("/earnings")
+      ? "earnings"
+      : pathname.includes("/expenses")
+        ? "expenses"
+        : "invoices";
 }
 
 /**
@@ -61,7 +59,6 @@ export function FinanceFrame({
 
   const label: Record<FinanceTab, string> = {
     invoices: t.invoices.tabTitle,
-    analytics: t.finance.tab,
     claims: t.claims.tab,
     earnings: t.nav.earnings,
     expenses: t.nav.expenses,
@@ -76,7 +73,6 @@ export function FinanceFrame({
     claims: ShieldCheck,
     earnings: HandCoins,
     expenses: Banknote,
-    analytics: ChartColumn,
   };
 
   return (

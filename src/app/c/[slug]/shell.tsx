@@ -12,6 +12,7 @@ import { exitImpersonationAction } from "@/app/admin/actions";
 import { Avatar } from "@/components/ui/misc";
 import { clinicLogoUrl } from "@/lib/clinic-logo";
 import { FINANCE_PREFIXES, firstFinanceHref } from "@/lib/finance";
+import { reportHref, reportTabs } from "@/lib/reports/tabs";
 import { BrandLockup, BrandMark } from "@/components/brand-mark";
 import { ThemeScope, ThemeToggle } from "@/components/theme";
 import { SIDEBAR_COOKIE, type SidebarPref } from "@/lib/theme";
@@ -36,6 +37,7 @@ import {
   FlaskConical,
   Boxes,
   Wallet,
+  ChartColumn,
   Settings,
   MoreHorizontal,
   Bell,
@@ -64,6 +66,8 @@ type NavKey =
   | "documents"
   | "automations"
   | "aiAgent"
+  /* The clinic's figures, a tab per area (lib/reports). */
+  | "reports"
   | "settings";
 
 const icons: Record<NavKey, React.ComponentType<{ className?: string; strokeWidth?: number }>> = {
@@ -79,6 +83,7 @@ const icons: Record<NavKey, React.ComponentType<{ className?: string; strokeWidt
   documents: FileSignature,
   automations: Workflow,
   aiAgent: Sparkles,
+  reports: ChartColumn,
   settings: Settings,
 };
 
@@ -236,6 +241,8 @@ export function Shell({
     pushed Documents out of a doctor's reach, which is the exact trade the two
     comments that used to live here were written to prevent.
   */
+  /* Branches is never the first tab, so the shell need not know about them. */
+  const reportsTabs = reportTabs({ caps, role, memberId });
   const financeHome = firstFinanceHref(clinic.slug, {
     caps,
     hasEarnings,
@@ -263,6 +270,13 @@ export function Shell({
     /* The face chart's products and stock. The badge is what runs low. */
     { key: "stock", href: `${base}/stock`, show: stock.kept && caps.stock, badge: stock.low },
     ...(caps.invoices ? [] : [finance]),
+    /*
+      Reports (2026-12-03), pointing at the first report this member can open —
+      a doctor's own work, or the Overview for whoever reads the clinic's. After
+      the daily screens, so it never takes a doctor's or the desk's thumb-bar
+      place; on a phone it is in More.
+    */
+    { key: "reports", href: reportsTabs.length ? reportHref(clinic.slug, reportsTabs[0]) : `${base}/reports`, show: reportsTabs.length > 0 },
     /* Patients' WhatsApp for whoever has it; the team chat for everybody on the staff. */
     {
       key: "conversations",
@@ -391,6 +405,8 @@ export function Shell({
     if (item.key === "finance") {
       return FINANCE_PREFIXES.some((p) => path.startsWith(`${base}${p}`));
     }
+    // Its href is this member's first report; every report lights it.
+    if (item.key === "reports") return path.startsWith(`${base}/reports`);
     return item.href === base ? path === base : path.startsWith(item.href);
   };
   /* The tab being gone to is the lit one, from the moment it is tapped. */
@@ -426,7 +442,7 @@ export function Shell({
     earnings: t.nav.earnings,
     expenses: t.nav.expenses,
     claims: t.claims.tab,
-    analytics: t.finance.tab,
+    reports: t.nav.reports,
   };
   const segmentsOf = (href: string) => href.split(/[?#]/)[0].slice(base.length).split("/").filter(Boolean);
   const here = segmentsOf(pathname);
@@ -440,7 +456,9 @@ export function Shell({
     here.length > 0 &&
     !(here.length === 1 && here[0] in sections) &&
     // The team chat is a tab of Conversations, not a page inside it.
-    !(here[0] === "conversations" && here[1] === "team" && here.length === 2);
+    !(here[0] === "conversations" && here[1] === "team" && here.length === 2) &&
+    // A report is a tab of Reports, reached from the strip, not a page inside it.
+    !(here[0] === "reports" && here.length === 2);
   const upHref = here.length > 1 ? `${base}/${here.slice(0, -1).join("/")}` : (visible[0]?.href ?? base);
   const trailBack = useBackHref(upHref, base);
   const backHref = settingsSection ? `${base}/settings` : trailBack;

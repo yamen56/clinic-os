@@ -1,12 +1,15 @@
 import { withCtx } from "./db";
-import { dayRangeUtc, monthRangeUtc } from "./dates";
+import { dayRangeUtc } from "./dates";
+import { periodOf } from "./finance-analytics";
 import { owedSql } from "./invoices";
 import type { Membership } from "./auth";
 
 /**
  * A clinic's branches side by side (2026-11-27) — the owner's view of the
- * group: today, this month's money, what is still owed, new patients and
- * no-shows, one row per branch and a total.
+ * group: today, the period's money, what is still owed, new patients and
+ * no-shows, one row per branch and a total. Since 2026-12-03 a tab of
+ * Reports, following the period chosen there (`periodKey`), each branch read
+ * by its own clock.
  *
  * Each branch is read in its own context, one after another, by somebody who
  * holds `invoices.analytics` in *that* branch: a row is shown only where the
@@ -28,12 +31,15 @@ export type BranchFigures = {
 export async function branchFigures(
   userId: string,
   branches: Pick<Membership, "clinicId" | "clinicSlug" | "clinicName" | "clinicNameAr" | "timezone" | "currency" | "role">[],
-  locale: string
+  locale: string,
+  periodKey = "month"
 ): Promise<BranchFigures[]> {
   const out: BranchFigures[] = [];
   for (const b of branches) {
     const day = dayRangeUtc(b.timezone);
-    const month = monthRangeUtc(b.timezone);
+    // All time reaches back far enough for any branch; no comparison is drawn here.
+    const p = periodOf(b.timezone, periodKey, new Date("2000-01-01T00:00:00Z"));
+    const month = { start: p.from.toUTC().toISO()!, end: p.to.toUTC().toISO()! };
     const row = await withCtx({ userId, clinicId: b.clinicId, role: b.role }, async (c) =>
       (
         await c.query(

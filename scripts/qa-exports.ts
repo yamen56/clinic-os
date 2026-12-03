@@ -172,7 +172,7 @@ async function main() {
     await dctx.close();
 
     console.log("\n[the button]");
-    await page.goto(`${BASE}/c/${slug}/analytics?p=month`, { timeout: 120_000 });
+    await page.goto(`${BASE}/c/${slug}/reports/money?p=month`, { timeout: 120_000 });
     await page.waitForLoadState("networkidle");
     await page.click("[data-export] button");
     const offered = await page.locator("[data-export-format]").evaluateAll((els) => els.map((e) => e.getAttribute("data-export-format")));

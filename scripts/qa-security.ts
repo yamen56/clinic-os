@@ -110,7 +110,8 @@ function api(page: Page, path: string): Promise<number> {
 async function land(page: Page, path: string): Promise<string> {
   await page.goto(BASE + path, { waitUntil: "networkidle" });
   await page
-    .waitForURL((u) => new URL(u).pathname !== path, { timeout: 3000 })
+    // A guard's redirect lands on the client after the shell flushes; a route still compiling takes a few seconds more.
+    .waitForURL((u) => new URL(u).pathname !== path, { timeout: 10000 })
     .catch(() => {});
   return new URL(page.url()).pathname;
 }
@@ -146,7 +147,8 @@ async function main() {
     console.log("[doctor] is refused what it does not");
     ok((await api(page, `/api/c/${SLUG}/conversations`)) === 403, "conversations API 403");
     ok((await api(page, `/api/c/${SLUG}/payments/export`)) === 403, "payments export 403");
-    ok((await land(page, `/c/${SLUG}/analytics`)) !== `/c/${SLUG}/analytics`, "analytics page redirects away");
+    ok((await land(page, `/c/${SLUG}/reports/money`)) !== `/c/${SLUG}/reports/money`, "Money report redirects away");
+    ok((await api(page, `/api/c/${SLUG}/reports/appointments/export`)) === 403, "appointments report export 403");
     ok((await api(page, `/api/c/${SLUG}/whatsapp/status`)) === 403, "whatsapp status 403");
     ok((await land(page, `/c/${SLUG}/settings`)) !== `/c/${SLUG}/settings`, "settings page redirects away");
     await page.close();
@@ -159,7 +161,8 @@ async function main() {
     console.log("\n[receptionist] is not caught by the new gates");
     ok((await api(page, `/api/c/${SLUG}/conversations`)) === 200, "conversations API 200");
     ok((await api(page, `/api/c/${SLUG}/payments/export`)) === 200, "payments export 200");
-    ok((await land(page, `/c/${SLUG}/analytics`)) === `/c/${SLUG}/analytics`, "analytics page opens");
+    ok((await land(page, `/c/${SLUG}/reports/money`)) === `/c/${SLUG}/reports/money`, "Money report opens");
+    ok((await api(page, `/api/c/${SLUG}/reports/team/export`)) === 403, "team report export 403 (not ticked)");
     ok((await api(page, `/api/c/${SLUG}/whatsapp/status`)) === 200, "whatsapp status 200");
     ok((await land(page, `/c/${SLUG}/settings`)) === `/c/${SLUG}/settings`, "settings page opens");
     ok((await land(page, `/c/${SLUG}/patients`)) === `/c/${SLUG}/patients`, "patients page opens");

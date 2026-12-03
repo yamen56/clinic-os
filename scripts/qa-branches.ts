@@ -124,7 +124,7 @@ async function main() {
     await op.waitForSelector("[data-clinic-switcher]", { timeout: 90000 });
     await op.locator("[data-clinic-switcher]").first().click();
     check(await until(async () => (await op.locator(`[data-switch-to="${branchSlug}"]`).count()) > 0), "the owner's switcher lists the branch");
-    await op.goto(`${BASE}/c/${mainSlug}/branches`, { timeout: 180000 });
+    await op.goto(`${BASE}/c/${mainSlug}/reports/branches`, { timeout: 180000 });
     await op.waitForSelector("[data-branches-report]", { timeout: 90000 });
     check(
       (await op.locator(`[data-branch-row="${mainSlug}"]`).count()) === 1 && (await op.locator(`[data-branch-row="${branchSlug}"]`).count()) === 1,
@@ -142,8 +142,8 @@ async function main() {
     check(new URL(op.url()).pathname === "/", "…and ?pick=1 still shows every clinic");
 
     const dp = await signIn(browser, deskEmail);
-    await dp.goto(`${BASE}/c/${mainSlug}/branches`, { timeout: 180000 });
-    check(await until(async () => new URL(dp.url()).pathname !== `/c/${mainSlug}/branches`), "without the takings, the receptionist gets no report");
+    await dp.goto(`${BASE}/c/${mainSlug}/reports/branches`, { timeout: 180000 });
+    check(await until(async () => new URL(dp.url()).pathname !== `/c/${mainSlug}/reports/branches`), "without the takings, the receptionist gets no report");
 
     console.log("Account files outlive a clinic");
     const { saveFile, readFileBuffer } = await import("../src/lib/storage");

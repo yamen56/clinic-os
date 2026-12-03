@@ -132,7 +132,7 @@ async function main() {
 
     /* --------------------------------------------------- dashboard, desktop */
     // The front page's tiles moved to Finance → Analytics (2026-11-21); the owed figure is its last tile.
-    await page.goto(`${BASE}/c/${slug}/analytics`, { waitUntil: "networkidle", timeout: 120_000 });
+    await page.goto(`${BASE}/c/${slug}/reports/money`, { waitUntil: "networkidle", timeout: 120_000 });
     const owed = page.locator('[data-figure="owed"]').getByText(/17,472\.00/).first();
     await owed.waitFor({ timeout: 60_000 });
     const fit = await owed.evaluate((el) => ({

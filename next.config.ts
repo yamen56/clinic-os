@@ -134,6 +134,22 @@ const nextConfig: NextConfig = {
   outputFileTracingExcludes: { "*": [".pgdata/**", "storage/**"] },
   eslint: { ignoreDuringBuilds: true },
 
+  /*
+    Finance → Analytics and the branches table became tabs of Reports
+    (2026-12-03). Their old addresses are in bookmarks and in notifications
+    the worker has already sent, so they lead to the new ones. Redirects here
+    rather than pages in their old folders: the Finance layout would send a
+    member who has Money but no Finance tab to the dashboard before the page
+    ran. Not permanent — a browser would remember a 308 forever. The query
+    (`?p=2025`) is carried over by Next.
+  */
+  async redirects() {
+    return [
+      { source: "/c/:slug/analytics", destination: "/c/:slug/reports/money", permanent: false },
+      { source: "/c/:slug/branches", destination: "/c/:slug/reports/branches", permanent: false },
+    ];
+  },
+
   async headers() {
     return [
       /*

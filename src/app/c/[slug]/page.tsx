@@ -319,7 +319,8 @@ export default async function DashboardPage({ params }: { params: Promise<{ slug
   const takingsCard: FigureCard | null = showRevenue
     ? {
         key: "collected-today",
-        href: `${base}/invoices`,
+        // Money is a report now (2026-12-03): a member who reads the takings without raising invoices opens it there.
+        href: can(a, "invoices") ? `${base}/invoices` : `${base}/reports/money`,
         icon: Banknote,
         label: t.invoices.collectedToday,
         value: money(data.stats.collected_today ?? 0),

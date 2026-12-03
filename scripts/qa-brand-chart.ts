@@ -191,7 +191,7 @@ async function live() {
     await page.waitForURL((u) => !u.pathname.includes("login"), { timeout: 120_000 });
 
     // Analytics, since the front page stopped drawing charts (2026-11-21).
-    await page.goto(`${BASE}/c/demo2/analytics?p=all`);
+    await page.goto(`${BASE}/c/demo2/reports/money?p=all`);
     await page.waitForLoadState("networkidle");
 
     /*

@@ -44,6 +44,7 @@ import {
   Workflow,
   Sparkles,
   Settings,
+  ChartColumn,
   RotateCcw,
   ChevronDown,
   Trash2,
@@ -108,6 +109,7 @@ const SECTION_ICONS: Partial<Record<Capability, React.ComponentType<{ className?
   campaigns: Megaphone,
   automations: Workflow,
   ai: Sparkles,
+  reports: ChartColumn,
   settings: Settings,
 };
 
