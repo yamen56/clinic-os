@@ -10,6 +10,9 @@ import { EmptyState } from "@/components/ui/misc";
 import { Modal, ConfirmDialog } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
 import { fmtMoney } from "@/lib/dates";
+import type { WeeklyHours } from "@/lib/hours";
+import { ANY_TIME, describeDays, describeHours, isTimed, type OnlineTimes } from "@/lib/online-times";
+import { ServiceTimesFields, timesDraft, timesFromDraft, type TimesDraft } from "@/components/service-times-fields";
 import {
   saveServiceAction,
   toggleServiceAction,
@@ -26,6 +29,7 @@ import {
   ChevronUp,
   ChevronDown,
   LayoutGrid,
+  CalendarClock,
 } from "lucide-react";
 
 type Service = {
@@ -44,6 +48,10 @@ type Service = {
   fee_code: string | null;
   course_sessions: number | null;
   course_interval_days: number | null;
+  /** When it can be booked (0129); null hours = whenever the clinic is open. */
+  online_hours: WeeklyHours | null;
+  online_from: string | null;
+  online_until: string | null;
 };
 
 type Section = {
@@ -72,6 +80,8 @@ type Draft = {
   courseSessions: number | null;
   courseEvery: number;
   courseUnit: "days" | "weeks";
+  /** When it can be booked (0129), as the form holds it. */
+  times: TimesDraft;
 };
 
 type SectionDraft = { id?: string; name: string; nameAr: string; color: string; active: boolean };
@@ -91,6 +101,7 @@ const empty: Draft = {
   courseSessions: null,
   courseEvery: 4,
   courseUnit: "weeks",
+  times: timesDraft(ANY_TIME, {}),
 };
 
 const emptySection: SectionDraft = { name: "", nameAr: "", color: "#6989a6", active: true };
@@ -103,6 +114,7 @@ export function ServicesClient({
   sections,
   currency,
   coordinator = false,
+  clinicHours = {},
 }: {
   slug: string;
   canEdit: boolean;
@@ -111,6 +123,8 @@ export function ServicesClient({
   sections: Section[];
   currency: string;
   coordinator?: boolean;
+  /** The clinic's week, where a service's own times start from. */
+  clinicHours?: WeeklyHours;
 }) {
   const { t, locale } = useI18n();
   const { toast } = useToast();
@@ -119,20 +133,43 @@ export function ServicesClient({
   const [sectionDraft, setSectionDraft] = useState<SectionDraft | null>(null);
   const [deleteSectionId, setDeleteSectionId] = useState<string | null>(null);
   const [pending, start] = useTransition();
+  // The service's times: a line until asked for, then the form (rarely set, so it waits behind a button).
+  const [timesOpen, setTimesOpen] = useState(false);
+  const [timesError, setTimesError] = useState("");
 
   const label = (x: { name: string; name_ar: string | null }) =>
     locale === "ar" ? x.name_ar || x.name : x.name;
+  const timesOf = (s: Service): OnlineTimes => ({ hours: s.online_hours, from: s.online_from, until: s.online_until });
+  /** "Sun–Thu 10 am–12 pm · Until 31 Dec 2026", or nothing when the service has no times of its own. */
+  const timesText = (x: OnlineTimes) =>
+    [describeHours(x.hours, locale), describeDays(x, locale, { from: t.book.onlineFrom, until: t.book.onlineUntil })].filter(Boolean).join(" · ");
+  const openDraft = (d: Draft) => {
+    setTimesOpen(false);
+    setTimesError("");
+    setDraft(d);
+  };
 
   const save = () =>
     start(async () => {
       if (!draft) return;
-      const { courseEvery, courseUnit, ...rest } = draft;
+      const { courseEvery, courseUnit, times: timesForm, ...rest } = draft;
+      const times = timesFromDraft(timesForm);
+      if ("error" in times) {
+        setTimesOpen(true);
+        setTimesError(times.error === "need_day" ? t.bookingSettings.timesNeedADay : t.bookingSettings.timesDatesOrder);
+        return;
+      }
       const r = await saveServiceAction(slug, {
         ...rest,
         courseIntervalDays: draft.courseSessions ? Math.max(1, Math.round(courseEvery * (courseUnit === "weeks" ? 7 : 1))) : null,
+        times: times.times,
       });
       if (r.error) {
-        toast(t.common.genericError, "error");
+        if (r.error === "invalid_times") {
+          setTimesOpen(true);
+          setTimesError(t.hours.invalid);
+        }
+        toast(r.error === "invalid_times" ? t.hours.invalid : t.common.genericError, "error");
         return;
       }
       toast(t.common.saved);
@@ -196,6 +233,12 @@ export function ServicesClient({
                   : t.services.doctorsMany.replace("{n}", String(s.doctor_ids.length))
             }`}
         </div>
+        {isTimed(timesOf(s)) && (
+          <div className="mt-0.5 flex items-start gap-1.5 text-[0.8125rem] font-medium text-brand-700 tnum" data-service-row-times={s.id}>
+            <CalendarClock className="mt-[3px] h-3.5 w-3.5 shrink-0" aria-hidden />
+            <span className="min-w-0 break-words">{timesText(timesOf(s))}</span>
+          </div>
+        )}
       </div>
       {canEdit && (
         <div className="flex items-center gap-1.5">
@@ -215,7 +258,7 @@ export function ServicesClient({
             size="icon"
             aria-label={t.common.edit}
             onClick={() =>
-              setDraft({
+              openDraft({
                 id: s.id,
                 name: s.name,
                 nameAr: s.name_ar ?? "",
@@ -232,6 +275,7 @@ export function ServicesClient({
                 ...(s.course_interval_days && s.course_interval_days % 7 === 0
                   ? { courseEvery: s.course_interval_days / 7, courseUnit: "weeks" as const }
                   : { courseEvery: s.course_interval_days ?? 4, courseUnit: s.course_interval_days ? ("days" as const) : ("weeks" as const) }),
+                times: timesDraft(timesOf(s), clinicHours),
               })
             }
           >
@@ -360,7 +404,7 @@ export function ServicesClient({
           sub={t.services.sub}
           action={
             canEdit && (
-              <Button size="sm" onClick={() => setDraft(empty)}>
+              <Button size="sm" onClick={() => openDraft({ ...empty, times: timesDraft(ANY_TIME, clinicHours) })}>
                 <Plus className="h-4 w-4" />
                 {t.services.addService}
               </Button>
@@ -373,7 +417,7 @@ export function ServicesClient({
               icon={<Stethoscope />}
               title={t.services.empty}
               body={t.services.emptyBody}
-              action={canEdit ? <Button onClick={() => setDraft(empty)}>{t.services.addService}</Button> : undefined}
+              action={canEdit ? <Button onClick={() => openDraft({ ...empty, times: timesDraft(ANY_TIME, clinicHours) })}>{t.services.addService}</Button> : undefined}
             />
           </div>
         ) : sections.length === 0 ? (
@@ -403,9 +447,10 @@ export function ServicesClient({
         open={!!draft}
         onClose={() => setDraft(null)}
         title={draft?.id ? t.common.edit : t.services.addService}
+        wide={timesOpen}
       >
         {draft && (
-          <div className="grid gap-4">
+          <div className="grid grid-cols-1 gap-4">
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label={t.services.name} required>
                 <Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
@@ -521,6 +566,43 @@ export function ServicesClient({
                 <Toggle checked={draft.bookableOnline} onChange={(v) => setDraft({ ...draft, bookableOnline: v })} />
                 <span className="text-[0.8125rem] font-medium">{t.services.bookableOnline}</span>
               </label>
+            </div>
+            {/*
+              When it can be booked (0129), optional: a consultation from 10 to
+              12 only, not all the clinic's hours (Yamen, 2026-12-03). A line
+              saying how it stands, and the form behind a button.
+            */}
+            <div className="grid grid-cols-1 gap-3 rounded-ctl border border-line p-3" data-service-times-block>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <div className="min-w-0 flex-1 basis-48">
+                  <div className="text-[0.8125rem] font-semibold text-ink-900">{t.services.timesTitle}</div>
+                  {(() => {
+                    const r = timesFromDraft(draft.times);
+                    const text = "times" in r && isTimed(r.times) ? timesText(r.times) : "";
+                    return (
+                      <div className={`mt-0.5 flex items-start gap-1.5 text-[0.8125rem] tnum ${text ? "font-medium text-brand-700" : "text-ink-500"}`} data-service-times-summary>
+                        <CalendarClock className="mt-[3px] h-3.5 w-3.5 shrink-0" aria-hidden />
+                        <span className="min-w-0 break-words">{text || t.bookingSettings.timesAny}</span>
+                      </div>
+                    );
+                  })()}
+                </div>
+                {!timesOpen && (
+                  <Button variant="outline" size="sm" onClick={() => setTimesOpen(true)} data-service-times-open>
+                    {isTimed({ hours: draft.times.mode === "set" ? draft.times.hours : null, from: draft.times.from || null, until: draft.times.until || null })
+                      ? t.common.edit
+                      : t.bookingSettings.timesSet}
+                  </Button>
+                )}
+              </div>
+              {timesOpen && (
+                <ServiceTimesFields
+                  value={draft.times}
+                  onChange={(times) => (setDraft({ ...draft, times }), setTimesError(""))}
+                  error={timesError}
+                />
+              )}
+              <p className="text-xs text-ink-500">{t.services.timesHint}</p>
             </div>
             <div className="grid grid-cols-1 gap-4">
               {/*

@@ -1827,6 +1827,8 @@ export const en = {
       hint: "The treatment coordinator books each next session itself, at the time the patient usually comes, with the same doctor.",
     },
     bookableOnline: "Bookable online",
+    timesTitle: "Available times",
+    timesHint: "Optional. The booking page offers only these times; reception sees a warning outside them and can still book.",
     notOnline: "Not on the booking page",
     offered: "Offered",
     doctorsOne: "1 doctor",
@@ -2416,6 +2418,10 @@ export const en = {
     notWorking: "{doctor} doesn't work that day",
     outside: "Outside {doctor}'s hours that day ({hours})",
     outsideClinic: "Outside the clinic's hours that day ({hours})",
+    serviceHours: "{service} is offered only {hours} that day",
+    serviceNotThatDay: "{service} is not offered on this day",
+    serviceFrom: "{service} is offered from {date}",
+    serviceUntil: "{service} was offered until {date}",
     canStill: "You can still book it.",
   },
   /* Where a patient came from (0128). */
@@ -4350,7 +4356,7 @@ export const en = {
     copyLink: "Copy link",
     /* When each service can be booked online (0129). */
     timesTitle: "Service times",
-    timesSub: "When each service can be booked online. The desk can still book any service whenever the clinic is open.",
+    timesSub: "When each service can be booked. The booking page offers only these times; reception sees a warning outside them and can still book.",
     timesAny: "Whenever the clinic is open",
     timesSet: "Set times",
     timesNone: "No service is bookable online yet. Turn it on for a service in Settings → Services.",

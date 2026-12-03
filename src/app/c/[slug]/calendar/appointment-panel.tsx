@@ -14,6 +14,7 @@ import { flowStage, type FlowStage } from "@/lib/patient-flow";
 import { createAppointmentAction, updateAppointmentAction, setAppointmentStatusAction } from "./actions";
 import { cancelSeriesFromAction, createSeriesAction, planSeriesAction, type SeriesDate } from "./series-actions";
 import { slotNoticeAction, type SlotNotice } from "./slot-notice-actions";
+import { dayWords } from "@/lib/online-times";
 import { MAX_SERIES, MIN_SERIES, REPEAT_MORE, REPEAT_PRESETS, repeatKey, repeatLabel, type Repeat } from "@/lib/series";
 import { familyRoleLabel, type FamilyRole } from "@/lib/families";
 import { setFlowAction, type FlowStep } from "./flow-actions";
@@ -253,14 +254,14 @@ export function AppointmentPanel({
   */
   const noticeKey =
     state && startsAt?.isValid && !asSeries && (state.mode === "create" || !["completed", "cancelled", "no_show"].includes(state.appt.status))
-      ? JSON.stringify([startsAt.toUTC().toISO(), duration, doctorId, state.mode === "edit" ? state.appt.id : null])
+      ? JSON.stringify([startsAt.toUTC().toISO(), duration, doctorId, state.mode === "edit" ? state.appt.id : null, serviceIds])
       : "";
   useEffect(() => {
     if (!noticeKey) {
       setNotice(null);
       return;
     }
-    const [at, dur, doc, self] = JSON.parse(noticeKey) as [string, number, string, string | null];
+    const [at, dur, doc, self, svc] = JSON.parse(noticeKey) as [string, number, string, string | null, string[]];
     let live = true;
     const timer = setTimeout(async () => {
       const r = await slotNoticeAction(slug, {
@@ -268,6 +269,8 @@ export function AppointmentPanel({
         startsAt: at,
         endsAt: DateTime.fromISO(at).plus({ minutes: dur }).toUTC().toISO()!,
         excludeId: self,
+        // A service kept to its own times (0129) is warned about too.
+        serviceIds: svc,
       }).catch(() => ({ notice: null }));
       if (live) setNotice(r.notice);
     }, 300);
@@ -277,6 +280,8 @@ export function AppointmentPanel({
     };
   }, [noticeKey, slug]);
   const doctorName = doctors.find((d) => d.id === doctorId)?.name ?? "";
+  const hoursText = (hours: [string, string][]) =>
+    hours.map(([o, c]) => `${o.replace(/^0(\d)/, "$1")}–${c.replace(/^0(\d)/, "$1")}`).join(locale === "ar" ? "، " : ", ");
   const noticeText = !notice
     ? ""
     : notice.kind === "busy"
@@ -287,10 +292,16 @@ export function AppointmentPanel({
           ? t.slotNotice.closed
           : notice.kind === "not_working"
             ? t.slotNotice.notWorking.replace("{doctor}", doctorName)
-            : (doctorId ? t.slotNotice.outside.replace("{doctor}", doctorName) : t.slotNotice.outsideClinic).replace(
-                "{hours}",
-                notice.hours.map(([o, c]) => `${o.replace(/^0(\d)/, "$1")}–${c.replace(/^0(\d)/, "$1")}`).join(locale === "ar" ? "، " : ", ")
-              );
+            : notice.kind === "service_hours"
+              ? (notice.hours.length ? t.slotNotice.serviceHours : t.slotNotice.serviceNotThatDay)
+                  .replace("{service}", locale === "ar" ? notice.serviceAr || notice.service : notice.service)
+                  .replace("{hours}", hoursText(notice.hours))
+              : notice.kind === "service_dates"
+                ? (notice.until && startsAt?.isValid && startsAt.toISODate()! > notice.until
+                    ? t.slotNotice.serviceUntil.replace("{date}", dayWords(notice.until, locale))
+                    : t.slotNotice.serviceFrom.replace("{date}", dayWords(notice.from ?? "", locale))
+                  ).replace("{service}", locale === "ar" ? notice.serviceAr || notice.service : notice.service)
+                : (doctorId ? t.slotNotice.outside.replace("{doctor}", doctorName) : t.slotNotice.outsideClinic).replace("{hours}", hoursText(notice.hours));
 
   /* Which rooms already have somebody at the chosen time, from what the page has loaded. */
   const busyRooms = useMemo(() => {

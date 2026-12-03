@@ -11,10 +11,10 @@ import { EmptyState, Tabs } from "@/components/ui/misc";
 import { Modal, ConfirmDialog } from "@/components/ui/modal";
 import { HintToggle, useFoldedHints } from "@/components/ui/hints";
 import { useToast } from "@/components/ui/toast";
-import { WeeklyHoursEditor } from "@/components/weekly-hours-editor";
+import { ServiceTimesFields, timesDraft, timesFromDraft, type TimesDraft } from "@/components/service-times-fields";
 import { QUESTION_TYPES, type QuestionType } from "@/lib/booking-intake";
 import { ServiceChips } from "@/components/ui/service-picker";
-import { DAY_KEYS, type WeeklyHours } from "@/lib/hours";
+import type { WeeklyHours } from "@/lib/hours";
 import { describeDays, describeHours, isTimed, type OnlineTimes } from "@/lib/online-times";
 import {
   saveBookingLinkAction,
@@ -1484,19 +1484,13 @@ function ServiceTimesEditor({
 }) {
   const { t } = useI18n();
   const tb = t.bookingSettings;
-  const [mode, setMode] = useState<"any" | "set">(initial.hours ? "set" : "any");
-  // Set times start from the clinic's own week, to be cut down rather than typed out.
-  const [hours, setHours] = useState<WeeklyHours>(() =>
-    Object.fromEntries(DAY_KEYS.map((d) => [d, (initial.hours ?? clinicHours)[d] ?? []]))
-  );
-  const [from, setFrom] = useState(initial.from ?? "");
-  const [until, setUntil] = useState(initial.until ?? "");
+  const [draft, setDraft] = useState<TimesDraft>(() => timesDraft(initial, clinicHours));
   const [error, setError] = useState("");
 
   const submit = () => {
-    if (mode === "set" && !DAY_KEYS.some((d) => (hours[d] ?? []).length)) return setError(tb.timesNeedADay);
-    if (from && until && from > until) return setError(tb.timesDatesOrder);
-    onSave({ hours: mode === "set" ? hours : null, from: from || null, until: until || null });
+    const r = timesFromDraft(draft);
+    if ("error" in r) return setError(r.error === "need_day" ? tb.timesNeedADay : tb.timesDatesOrder);
+    onSave(r.times);
   };
 
   return (
@@ -1512,41 +1506,7 @@ function ServiceTimesEditor({
         </>
       }
     >
-      <div className="grid grid-cols-1 gap-5" data-service-times-editor>
-        <ChoiceCards
-          label={tb.timesTitle}
-          value={mode}
-          onChange={(v) => {
-            setMode(v);
-            setError("");
-          }}
-          options={[
-            { value: "any", label: tb.timesAnyChoice, hint: tb.timesAnyChoiceHint },
-            { value: "set", label: tb.timesSetChoice, hint: tb.timesSetChoiceHint },
-          ]}
-        />
-        {mode === "set" && (
-          <div className="grid grid-cols-1 gap-2" data-service-times-week>
-            <WeeklyHoursEditor value={hours} onChange={(v) => (setHours(v), setError(""))} />
-            <p className="text-xs text-ink-500">{tb.timesOuterHint}</p>
-          </div>
-        )}
-        <Part icon={CalendarDays} title={tb.timesDates} hint={tb.timesDatesHint}>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Field label={tb.timesFirstDay} hint={t.common.optional}>
-              <Input type="date" dir="ltr" value={from} max={until || undefined} onChange={(e) => (setFrom(e.target.value), setError(""))} data-service-times-from />
-            </Field>
-            <Field label={tb.timesLastDay} hint={t.common.optional}>
-              <Input type="date" dir="ltr" value={until} min={from || undefined} onChange={(e) => (setUntil(e.target.value), setError(""))} data-service-times-until />
-            </Field>
-          </div>
-        </Part>
-        {error && (
-          <p className="text-[0.8125rem] font-medium text-danger" role="alert">
-            {error}
-          </p>
-        )}
-      </div>
+      <ServiceTimesFields value={draft} onChange={(v) => (setDraft(v), setError(""))} error={error} />
     </Modal>
   );
 }

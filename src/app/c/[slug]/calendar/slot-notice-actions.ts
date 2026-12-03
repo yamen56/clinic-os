@@ -31,11 +31,15 @@ export type SlotNotice =
   /** The doctor does not work that weekday. */
   | { kind: "not_working" }
   /** Outside the hours of that day — the doctor's within the clinic's, or the clinic's with no doctor. */
-  | { kind: "outside"; hours: [string, string][] };
+  | { kind: "outside"; hours: [string, string][] }
+  /** Outside a service's own times that day (0129); `hours` empty when it is not offered that weekday. */
+  | { kind: "service_hours"; service: string; serviceAr: string | null; hours: [string, string][] }
+  /** Before a service's first day or after its last (0129). */
+  | { kind: "service_dates"; service: string; serviceAr: string | null; from: string | null; until: string | null };
 
 export async function slotNoticeAction(
   slug: string,
-  input: { doctorMemberId: string | null; startsAt: string; endsAt: string; excludeId?: string | null }
+  input: { doctorMemberId: string | null; startsAt: string; endsAt: string; excludeId?: string | null; serviceIds?: string[] }
 ): Promise<{ notice: SlotNotice | null }> {
   const access = await requireClinic(slug);
   if (!can(access, "calendar")) return { notice: null };
@@ -77,6 +81,33 @@ export async function slotNoticeAction(
       if (!rangesForDay(hours, s).length) return { notice: { kind: "not_working" } };
     }
     if (!isWithinHours(hours, s, e)) return { notice: { kind: "outside", hours: rangesForDay(hours, s) } };
+
+    /*
+      The services' own times (0129): a consultation the clinic keeps to 10–12.
+      Said after the clinic's and the doctor's, which are the bigger news; like
+      them, a warning — the desk may still book.
+    */
+    const serviceIds = (Array.isArray(input.serviceIds) ? input.serviceIds : []).filter((x) => isUuid(x)).slice(0, 8);
+    if (serviceIds.length) {
+      const rows = (
+        await c.query(
+          `select id, name, name_ar, online_hours, online_from::text as online_from, online_until::text as online_until
+             from services where clinic_id = $1 and id = any($2::uuid[])
+              and (online_hours is not null or online_from is not null or online_until is not null)`,
+          [access.clinicId, serviceIds]
+        )
+      ).rows as { id: string; name: string; name_ar: string | null; online_hours: WeeklyHours | null; online_from: string | null; online_until: string | null }[];
+      for (const id of serviceIds) {
+        const r = rows.find((x) => x.id === id);
+        if (!r) continue;
+        if ((r.online_from && day < r.online_from) || (r.online_until && day > r.online_until)) {
+          return { notice: { kind: "service_dates", service: r.name, serviceAr: r.name_ar, from: r.online_from, until: r.online_until } };
+        }
+        if (r.online_hours && !isWithinHours(r.online_hours, s, e)) {
+          return { notice: { kind: "service_hours", service: r.name, serviceAr: r.name_ar, hours: rangesForDay(r.online_hours, s) } };
+        }
+      }
+    }
     return { notice: null };
   });
 }

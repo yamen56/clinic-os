@@ -26,6 +26,7 @@ export default async function ServicesSettingsPage({
         `select s.id, s.name, s.name_ar, s.duration_min, s.price, s.color, s.buffer_after_min,
                 s.bookable_online, s.location_kind, s.active, s.section_id, s.fee_code,
                 s.course_sessions, s.course_interval_days,
+                s.online_hours, s.online_from::text as online_from, s.online_until::text as online_until,
                 coalesce(array_agg(sd.member_id) filter (where sd.member_id is not null), '{}') as doctor_ids
          from services s
          left join service_doctors sd on sd.service_id = s.id
@@ -57,7 +58,9 @@ export default async function ServicesSettingsPage({
         [access.clinicId]
       )
     ).rows;
-    return { services, doctors, sections };
+    // The clinic's week: where a service's own times start from (0129).
+    const hours = (await c.query(`select working_hours from clinics where id = $1`, [access.clinicId])).rows[0]?.working_hours ?? {};
+    return { services, doctors, sections, hours };
   });
   const t = await dictForClinic(access.clinic.vocabulary);
 
@@ -71,6 +74,7 @@ export default async function ServicesSettingsPage({
       sections={JSON.parse(JSON.stringify(data.sections))}
       currency={access.clinic.currency}
       coordinator={access.clinic.features.coordinator === true}
+      clinicHours={data.hours}
     />
     {/*
       A dental clinic's treatment prices are services too, and have a page of

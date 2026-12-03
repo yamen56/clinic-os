@@ -8,6 +8,7 @@ import { z } from "zod";
 import { resolveTreatment } from "@/lib/charts/dental/db";
 import { PRICE_BY, pickPrice, variantOf, withVariant, type PriceRow } from "@/lib/charts/dental/pricing";
 import { loadPrices } from "@/lib/charts/dental/billing-server";
+import { parseOnlineTimes } from "@/lib/online-times";
 
 const serviceSchema = z.object({
   id: z.string().uuid().optional(),
@@ -42,6 +43,12 @@ const serviceSchema = z.object({
   */
   courseSessions: z.coerce.number().int().min(2).max(100).nullable().default(null),
   courseIntervalDays: z.coerce.number().int().min(1).max(365).nullable().default(null),
+  /*
+    When it can be booked (0129): set days and hours, first and last day — a
+    consultation from 10 to 12 only. Checked by parseOnlineTimes below. Left out,
+    what is stored is left as it is.
+  */
+  times: z.unknown().optional(),
 });
 
 const sectionSchema = z.object({
@@ -86,6 +93,8 @@ export async function saveServiceAction(slug: string, data: unknown): Promise<{ 
   const parsed = serviceSchema.safeParse(data);
   if (!parsed.success) return { error: "invalid" };
   const d = parsed.data;
+  const times = d.times === undefined ? undefined : parseOnlineTimes(d.times);
+  if (times === null) return { error: "invalid_times" };
 
   return inClinic(access, async (c) => {
     if (!(await sectionBelongs(c, access.clinicId, d.sectionId))) return { error: "invalid" };
@@ -112,6 +121,13 @@ export async function saveServiceAction(slug: string, data: unknown): Promise<{ 
         [access.clinicId, d.name, d.nameAr || null, d.durationMin, d.price, d.color, d.bufferAfterMin, d.bookableOnline, d.locationKind, d.sectionId, d.feeCode || null]
       );
       serviceId = r.rows[0].id;
+    }
+    if (times) {
+      await c.query(
+        `update services set online_hours = $3::jsonb, online_from = $4::date, online_until = $5::date where id = $1 and clinic_id = $2`,
+        // jsonb is stringified on the way in, or its arrays go out as Postgres array literals.
+        [serviceId, access.clinicId, times.hours ? JSON.stringify(times.hours) : null, times.from, times.until]
+      );
     }
     for (const mid of d.doctorIds) {
       await c.query(

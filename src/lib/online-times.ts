@@ -80,8 +80,28 @@ export function describeHours(hours: WeeklyHours | null, locale: "ar" | "en"): s
   if (!groups.length) return null;
   const sep = locale === "ar" ? "، " : ", ";
   return groups
-    .map((g) => `${g.days.map((d) => dayShort(d, locale)).join(sep)} ${g.ranges.map(([a, b]) => `${timeWords(a, locale)}–${timeWords(b, locale)}`).join(sep)}`)
+    .map((g) => `${daysWords(g.days, locale)} ${g.ranges.map(([a, b]) => `${timeWords(a, locale)}–${timeWords(b, locale)}`).join(sep)}`)
     .join(" · ");
+}
+
+/** Days as said: "Every day", "Sun–Thu", "Sat, Mon" — three or more in a row read as a run. */
+function daysWords(days: (typeof DAY_KEYS)[number][], locale: "ar" | "en"): string {
+  if (days.length === 7) return locale === "ar" ? "كل يوم" : "Every day";
+  const idx = days.map((d) => DAY_KEYS.indexOf(d)).sort((a, b) => a - b);
+  const runs: number[][] = [];
+  for (const i of idx) {
+    const last = runs[runs.length - 1];
+    if (last && i === last[last.length - 1] + 1) last.push(i);
+    else runs.push([i]);
+  }
+  const sep = locale === "ar" ? "، " : ", ";
+  return runs
+    .flatMap((r) =>
+      r.length >= 3
+        ? [`${dayShort(DAY_KEYS[r[0]], locale)}–${dayShort(DAY_KEYS[r[r.length - 1]], locale)}`]
+        : r.map((i) => dayShort(DAY_KEYS[i], locale))
+    )
+    .join(sep);
 }
 
 /** The days in a line: "From 1 Dec 2026", "Until 31 Dec 2026", "1 Dec – 31 Dec 2026". Null when open-ended. */

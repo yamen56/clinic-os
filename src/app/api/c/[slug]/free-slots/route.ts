@@ -54,6 +54,12 @@ export async function GET(req: Request, ctx: { params: Promise<{ slug: string }>
       minNoticeMin: 0,
       granularityMin: 15,
       linkDoctorIds: [] as string[],
+      /*
+        The service's own times (0129): a consultation kept to 10–12 is suggested
+        at 10–12 here too. `online` is the engine's name for "keep to them"; the
+        desk can still type any time, and is warned (calendar/slot-notice-actions).
+      */
+      online: true,
     };
     // Which days have anything at all, in one pass, then the times on the
     // first few of them — rather than walking day by day.
