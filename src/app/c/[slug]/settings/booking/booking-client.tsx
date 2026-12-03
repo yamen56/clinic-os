@@ -189,32 +189,75 @@ export function BookingLinksClient({
         ? bookable.filter((s) => (l.service_ids ?? []).includes(s.id))
         : bookable;
   const picked = editing?.service_ids ?? [];
-  const effective = editing ? offeredBy(editing) : [];
-  const effectiveServiceCount = effective.length;
+  /* The sections worth offering: those with a service bookable online, each with how many. */
+  const sectionCounts = new Map(sections.map((sec) => [sec.id, bookable.filter((s) => s.section_id === sec.id).length]));
+  const usableSections = sections.filter((sec) => (sectionCounts.get(sec.id) ?? 0) > 0);
 
-  /* Which of the three restrictions this link is on. Derived from the row
-     rather than held separately, so it cannot drift from what will be saved. */
-  const restrictMode: "all" | "section" | "services" = editing?.section_id
-    ? "section"
-    : picked.length
-      ? "services"
-      : "all";
+  /*
+    Which of the three ways the link narrows its services: held as its own
+    choice (2026-12-03). It used to be read back from the row — a section, else
+    picked services, else everything — and "Pick services" with nothing picked
+    yet is exactly what "everything" looks like, so the button did nothing and a
+    link with sections could never be narrowed to chosen services (nor then to
+    the one service that "Skip the service step" needs).
+  */
+  const [restrictMode, setRestrictMode] = useState<"all" | "section" | "services">("all");
+  /*
+    What the booking page will list: a service whose online days are over (0129)
+    is not on it, so it does not count toward one service or several. Only read
+    inside the editor, which opens after hydration, so the browser's date is safe.
+  */
+  const todayISO = editing ? new Date().toLocaleDateString("en-CA") : "";
+  const listedNow = (s: ServiceRow) => !s.online_until || s.online_until >= todayISO;
+  const effective = (
+    !editing
+      ? []
+      : restrictMode === "services"
+        ? bookable.filter((s) => picked.includes(s.id))
+        : restrictMode === "section"
+          ? bookable.filter((s) => s.section_id === editing.section_id)
+          : bookable
+  ).filter(listedNow);
+  const effectiveServiceCount = effective.length;
 
   const openEditor = (row: Partial<LinkRow>) => {
     setTab("link");
+    setRestrictMode(row.section_id ? "section" : (row.service_ids ?? []).length ? "services" : "all");
     setEditing(row);
+  };
+
+  const chooseRestrict = (mode: "all" | "section" | "services") => {
+    if (!editing) return;
+    setRestrictMode(mode);
+    setEditing({
+      ...editing,
+      // A section keeps the one already chosen, else the first that has something to book.
+      section_id:
+        mode === "section"
+          ? (editing.section_id && sectionCounts.get(editing.section_id) ? editing.section_id : (usableSections[0]?.id ?? sections[0]?.id ?? null))
+          : null,
+      service_ids: mode === "services" ? (editing.service_ids ?? []) : [],
+    });
   };
 
   const save = () =>
     start(async () => {
       if (!editing) return;
+      // Pick services with none picked would be stored as "every service": say so instead.
+      const pickedOnline = bookable.filter((s) => picked.includes(s.id)).map((s) => s.id);
+      if (restrictMode === "services" && !pickedOnline.length) {
+        setTab("offer");
+        toast(tb.pickAtLeastOne, "error");
+        return;
+      }
       const r = await saveBookingLinkAction(slug, {
         id: editing.id,
         name: editing.name ?? "Default",
         slug: editing.slug ?? "",
         doctorMemberIds: editing.doctor_member_ids ?? [],
-        serviceIds: editing.service_ids ?? [],
-        sectionId: editing.section_id ?? null,
+        // Exactly what the choice on screen says, and nothing a hidden mode left behind.
+        serviceIds: restrictMode === "services" ? pickedOnline : [],
+        sectionId: restrictMode === "section" ? (editing.section_id ?? null) : null,
         minNoticeMin: editing.min_notice_min ?? 120,
         maxDaysAhead: editing.max_days_ahead ?? 30,
         slotGranularityMin: editing.slot_granularity_min ?? 30,
@@ -231,11 +274,12 @@ export function BookingLinksClient({
         consentText: editing.consent_text ?? "",
         consentTextAr: editing.consent_text_ar ?? "",
         requireConsent: editing.require_consent ?? false,
-        skipServiceStep: editing.skip_service_step ?? false,
+        // Each switch only means something for so many services; where it cannot apply it is stored off.
+        skipServiceStep: effectiveServiceCount === 1 && !!editing.skip_service_step,
         // `?? true` on the way out as well as in the schema: a row read before
         // this column existed must not be saved back as "verification off".
         requireOtp: editing.require_otp ?? true,
-        allowMultipleServices: editing.allow_multiple_services ?? false,
+        allowMultipleServices: effectiveServiceCount > 1 && !!editing.allow_multiple_services,
         // `!== false`: a link read before the column existed keeps its band.
         brandHeader: editing.brand_header !== false,
       });
@@ -683,112 +727,129 @@ export function BookingLinksClient({
                 )}
 
                 {services.length > 0 && (
-                  <Part icon={ListChecks} title={tb.restrictServices}>
-                    {/*
-                      Three ways to answer, and only one can be true at a time. A
-                      section is the durable answer — it keeps meaning "the
-                      dentistry page" when a dental service is added next month,
-                      where a hand-picked list silently goes stale. Picking one mode
-                      clears the other's value, so what is on screen is what the
-                      action will store.
-                    */}
-                    {sections.length > 0 && (
-                      <div className="flex flex-wrap gap-2">
-                        {(
-                          [
-                            ["all", tb.restrictAll],
-                            ["section", tb.restrictSection],
-                            ["services", tb.restrictPick],
-                          ] as const
-                        ).map(([mode, label]) => (
-                          <Chip
-                            key={mode}
-                            on={restrictMode === mode}
-                            onClick={() =>
-                              setEditing({
-                                ...editing,
-                                section_id: mode === "section" ? (sections[0]?.id ?? null) : null,
-                                service_ids: mode === "services" ? (editing.service_ids ?? []) : [],
-                              })
-                            }
-                          >
-                            {label}
-                          </Chip>
-                        ))}
-                      </div>
-                    )}
-
-                    {restrictMode === "section" ? (
-                      <Select
-                        value={editing.section_id ?? ""}
-                        onChange={(e) => setEditing({ ...editing, section_id: e.target.value || null })}
-                      >
-                        {sections.map((sec) => (
-                          <option key={sec.id} value={sec.id}>
-                            {serviceName(sec)}
-                          </option>
-                        ))}
-                      </Select>
-                    ) : restrictMode === "all" && sections.length > 0 ? null : (
-                      <ServiceChips
-                        services={services}
-                        sections={sections}
-                        selected={editing.service_ids ?? []}
-                        onToggle={(id) =>
-                          setEditing({
-                            ...editing,
-                            // Picking services clears the section: the two are
-                            // alternatives, and a link carrying both would describe
-                            // itself two ways that disagree.
-                            section_id: null,
-                            service_ids: (editing.service_ids ?? []).includes(id)
-                              ? (editing.service_ids ?? []).filter((x) => x !== id)
-                              : [...(editing.service_ids ?? []), id],
-                          })
-                        }
-                      />
-                    )}
-
-                    {/* Some of these book only at set times (0129): said here, set once below this editor. */}
-                    {effective.some((s) => isTimed(timesOf(s))) && (
-                      <p className="flex items-start gap-1.5 text-[0.8125rem] text-ink-500" data-link-timed>
-                        <CalendarClock className="mt-[3px] h-3.5 w-3.5 shrink-0" aria-hidden />
-                        {tb.timedInLink.replace("{n}", String(effective.filter((s) => isTimed(timesOf(s))).length))}
-                      </p>
-                    )}
-
-                    {/*
-                      Two statements about that picker: whether the patient sees
-                      the step at all when it comes down to one service, and
-                      whether they may take several in one visit (0106).
-                    */}
-                    <div className="grid grid-cols-1 gap-3">
-                      <ToggleRow
-                        label={tb.skipServiceStep}
-                        hint={tb.skipServiceStepHint}
-                        checked={!!editing.skip_service_step}
-                        onChange={(v) => setEditing({ ...editing, skip_service_step: v })}
-                      />
-                      {/*
-                        Says so when it is switched on and inert, rather than leaving the
-                        clinic to discover on the public page that nothing changed.
-                      */}
-                      {editing.skip_service_step && effectiveServiceCount !== 1 && (
-                        <p className="text-[0.8125rem] text-warning">
-                          {tb.skipServiceStepInactive.replace("{n}", String(effectiveServiceCount))}
-                        </p>
-                      )}
-                      {effectiveServiceCount > 1 && (
-                        <div data-allow-multiple>
-                          <ToggleRow
-                            label={tb.allowMultiple}
-                            hint={tb.allowMultipleHint}
-                            checked={!!editing.allow_multiple_services}
-                            onChange={(v) => setEditing({ ...editing, allow_multiple_services: v })}
-                          />
+                  <Part icon={ListChecks} title={tb.servicesTitle}>
+                    {bookable.length === 0 ? (
+                      <p className="text-[0.8125rem] text-st-pending">{tb.timesNone}</p>
+                    ) : (
+                      <>
+                        {/*
+                          Three ways to answer, one at a time. A section is the
+                          durable answer — it keeps meaning "the dentistry page"
+                          when a dental service is added next month, where a
+                          hand-picked list goes stale. "One section" only where
+                          the clinic has sections.
+                        */}
+                        <div className="flex w-full rounded-full bg-sunken p-0.5" role="radiogroup" aria-label={tb.servicesTitle} data-restrict-mode={restrictMode}>
+                          {(
+                            [
+                              ["all", tb.restrictAll],
+                              ...(sections.length > 0 ? ([["section", tb.restrictSection]] as const) : []),
+                              ["services", tb.restrictPick],
+                            ] as const
+                          ).map(([mode, label]) => (
+                            <button
+                              key={mode}
+                              type="button"
+                              role="radio"
+                              aria-checked={restrictMode === mode}
+                              onClick={() => chooseRestrict(mode)}
+                              className={`flex min-h-9 min-w-0 flex-1 items-center justify-center rounded-full px-2 text-center text-[0.8125rem] font-semibold leading-tight transition-colors ${
+                                restrictMode === mode ? "bg-segment text-ink-900 shadow-card" : "text-ink-500 hover:text-ink-900"
+                              }`}
+                              data-restrict={mode}
+                            >
+                              {label}
+                            </button>
+                          ))}
                         </div>
-                      )}
-                    </div>
+
+                        {restrictMode === "section" && (
+                          <Select
+                            value={editing.section_id ?? ""}
+                            onChange={(e) => setEditing({ ...editing, section_id: e.target.value || null })}
+                            data-restrict-section
+                          >
+                            {sections.map((sec) => (
+                              <option key={sec.id} value={sec.id} disabled={!sectionCounts.get(sec.id)}>
+                                {serviceName(sec)} · {sectionCounts.get(sec.id) ?? 0}
+                              </option>
+                            ))}
+                          </Select>
+                        )}
+
+                        {restrictMode === "services" && (
+                          <div className="grid grid-cols-1 gap-2" data-restrict-services>
+                            {/* Only what can be booked online: a service the page never shows would be a pick that does nothing. */}
+                            <ServiceChips
+                              services={bookable}
+                              sections={sections}
+                              selected={picked}
+                              onToggle={(id) =>
+                                setEditing({
+                                  ...editing,
+                                  section_id: null,
+                                  service_ids: picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id],
+                                })
+                              }
+                            />
+                            {services.length > bookable.length && <p className="text-xs text-ink-500">{tb.onlyOnlineListed}</p>}
+                          </div>
+                        )}
+
+                        {/* What the choice comes to, in the patient's terms. */}
+                        <p
+                          className={`rounded-ctl px-3 py-2.5 text-[0.8125rem] ${
+                            effectiveServiceCount ? "bg-sunken text-ink-700" : "border border-st-pending/30 bg-st-pending-soft text-st-pending"
+                          }`}
+                          data-link-offers={effectiveServiceCount}
+                        >
+                          {effectiveServiceCount === 0
+                            ? restrictMode === "services"
+                              ? tb.pickAtLeastOne
+                              : tb.offersNone
+                            : effectiveServiceCount === 1
+                              ? tb.offersOne.replace("{name}", serviceName(effective[0]))
+                              : tb.offersMany
+                                  .replace("{n}", String(effectiveServiceCount))
+                                  .replace("{list}", effective.map(serviceName).join(locale === "ar" ? "، " : ", "))}
+                        </p>
+
+                        {/* Some of these book only at set times (0129): said here, set once below this editor. */}
+                        {effective.some((s) => isTimed(timesOf(s))) && (
+                          <p className="flex items-start gap-1.5 text-[0.8125rem] text-ink-500" data-link-timed>
+                            <CalendarClock className="mt-[3px] h-3.5 w-3.5 shrink-0" aria-hidden />
+                            {tb.timedInLink.replace("{n}", String(effective.filter((s) => isTimed(timesOf(s))).length))}
+                          </p>
+                        )}
+
+                        {/*
+                          The switch that fits what the link comes to, and only that
+                          one: skipping the choice when there is one service to
+                          book, several in one visit when there are more (0106).
+                          Each was shown always and quietly did nothing otherwise.
+                        */}
+                        {effectiveServiceCount === 1 && (
+                          <div data-skip-step>
+                            <ToggleRow
+                              label={tb.skipServiceStep}
+                              hint={tb.skipServiceStepHint}
+                              checked={!!editing.skip_service_step}
+                              onChange={(v) => setEditing({ ...editing, skip_service_step: v })}
+                            />
+                          </div>
+                        )}
+                        {effectiveServiceCount > 1 && (
+                          <div data-allow-multiple>
+                            <ToggleRow
+                              label={tb.allowMultiple}
+                              hint={tb.allowMultipleHint}
+                              checked={!!editing.allow_multiple_services}
+                              onChange={(v) => setEditing({ ...editing, allow_multiple_services: v })}
+                            />
+                          </div>
+                        )}
+                      </>
+                    )}
                   </Part>
                 )}
               </div>

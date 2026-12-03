@@ -4333,6 +4333,12 @@ export const en = {
     maxDaysHint: "The furthest day the calendar opens to.",
     granularityHint: "Times are offered every this many minutes: 30 gives 9:00, 9:30, 10:00…",
     timedInLink: "{n} of these services are booked only at set times. Change that under Service times on this page.",
+    servicesTitle: "Services",
+    offersMany: "Patients choose from {n} services: {list}.",
+    offersOne: "Patients book only {name}.",
+    offersNone: "Nothing in this choice can be booked online, so patients cannot book on this link.",
+    pickAtLeastOne: "Pick at least one service, or choose Everything bookable.",
+    onlyOnlineListed: "Only services bookable online are listed. Turn it on for a service in Settings → Services.",
     /* The summary under each link. */
     everyDoctor: "Every doctor",
     nDoctors: "{n} doctors",

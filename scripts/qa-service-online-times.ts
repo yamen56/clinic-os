@@ -181,7 +181,8 @@ async function main() {
         const page = await ctx.newPage();
         const errs: string[] = [];
         page.on("pageerror", (e) => errs.push(e.message));
-        page.on("console", (m) => m.type() === "error" && !/Failed to load resource|favicon/.test(m.text()) && errs.push(m.text().slice(0, 4000)));
+        // A screenshot taken before hydration hides the caret with an inline style, which React reports as a mismatch: that one is Playwright's.
+        page.on("console", (m) => m.type() === "error" && !/Failed to load resource|favicon/.test(m.text()) && !(/hydrated/.test(m.text()) && /caret-color/.test(m.text()) && !/^\+ /m.test(m.text())) && errs.push(m.text().slice(0, 4000)));
         await page.goto(`${BASE}/login`, { timeout: 120000 });
         await page.fill('input[name="email"]', `qatimes-${tag}-owner@test.local`);
         await page.fill('input[name="password"]', "password123");
@@ -265,7 +266,8 @@ async function main() {
           check("it opens on the link itself", (await page.locator("[data-link-editor]").getAttribute("data-link-editor")) === "link" && (await page.locator("[data-link-slug]").inputValue()) === slug);
           if (SHOTS) await page.screenshot({ path: `${SHOTS}/editor-link.png` });
           await page.getByRole("dialog").getByRole("tab", { name: "Doctors & services" }).click();
-          check("the services part says which services keep to set times", /^3 of these services/.test(await page.locator("[data-link-timed]").innerText()));
+          // The summer offer is over, so it is not counted: the laser and the December offer.
+          check("the services part says which services keep to set times", /^2 of these services/.test(await page.locator("[data-link-timed]").innerText()));
           if (SHOTS) await page.screenshot({ path: `${SHOTS}/editor-offer.png` });
           await page.getByRole("dialog").getByRole("tab", { name: "Timing" }).click();
           const notice = page.getByRole("dialog").locator("input").first();
