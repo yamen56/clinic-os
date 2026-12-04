@@ -133,8 +133,38 @@ function settle(s: Stream) {
       if (streams.get(s.slug) === s) streams.delete(s.slug);
       return;
     }
+    if (paused) return;
     openStream(s, key);
   }, 50);
+}
+
+/** True while the lock screen is up: no stream stays open and none opens. */
+let paused = false;
+
+/**
+ * Closes every event stream while the screen is locked (migration 0133), and
+ * opens them again on unlock.
+ *
+ * The server would refuse them anyway (423), and an EventSource that meets an
+ * error status gives up for good. Closing them here also means a locked tab
+ * receives nothing at all. On reopening, each screen re-reads what it shows,
+ * as after any reconnect.
+ */
+export function pauseRealtime(on: boolean): void {
+  if (paused === on) return;
+  paused = on;
+  for (const s of streams.values()) {
+    if (on) {
+      if (s.es) {
+        s.es.close();
+        s.es = null;
+        s.key = null;
+        s.wasDown = true;
+      }
+    } else {
+      settle(s);
+    }
+  }
 }
 
 /**

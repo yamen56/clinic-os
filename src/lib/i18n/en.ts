@@ -5255,8 +5255,11 @@ export const en = {
     saved: "Signature saved",
     replace: "Replace it",
     none: "No signature saved yet",
-    pin: "Device PIN",
-    pinSub: "Unlocks the clinic signing view after you've handed a tablet to a patient.",
+    pin: "Personal PIN",
+    pinSub: "Unlocks the clinic signing view after you've handed a tablet to a patient, and a locked screen in HIPAA mode.",
+    pinCurrent: "Your current PIN or password",
+    pinCurrentWrong: "That isn't your current PIN or password.",
+    pinNeedsPassword: "Set a password first. In HIPAA mode a PIN is confirmed with your password.",
     pinSet: "PIN set",
     pinNone: "No PIN",
     /* The half of that sentence that is an explanation. It used to live inside
@@ -6182,6 +6185,26 @@ export const en = {
     safeguard in force today; each later one gets its own line when it ships,
     never before. The claim line is the wording rule in docs/security/README.md.
   */
+  lock: {
+    title: "Screen locked",
+    sub: "Locked after {n} minutes without use. Everything on screen is kept.",
+    subNow: "Everything on screen is kept.",
+    pin: "Your PIN",
+    password: "Password",
+    unlock: "Unlock",
+    usePin: "Use my PIN",
+    usePassword: "Use my password",
+    useCode: "Email me a code",
+    codeSent: "We sent a code to {email}.",
+    wrong: "That isn't right. {left} more tries before you're signed out.",
+    signedOut: "Signed out after too many tries.",
+    throttled: "Too many tries from here. Wait a few minutes.",
+    failed: "Couldn't check that. Try again.",
+    switchUser: "Switch user",
+    unsaved: "Something typed here hasn't been saved yet. Switching user loses it. Press again to switch anyway.",
+    lockNow: "Lock screen",
+    tabTitle: "Locked",
+  },
   security: {
     tab: "Security",
     title: "Security",
@@ -6193,6 +6216,12 @@ export const en = {
     whatItDoes: "What it does",
     doesCode:
       "Everyone signing in to this clinic enters a code emailed to them. A device they choose to trust skips it for 30 days.",
+    doesLock:
+      "Screens lock after {n} minutes without use. A personal PIN, the password or an emailed code opens them again, with everything still on screen. After 12 hours without use, the person is signed out.",
+    lockAfter: "Lock screens after",
+    lockMinutes: "{n} min",
+    lockNote: "Screens nobody touches, like an imaging station or a calendar on the wall, lock too.",
+    lockSaved: "Saved",
     claim:
       "HIPAA mode adds safeguards modelled on the HIPAA Security Rule. On its own it does not make a clinic HIPAA compliant, and Clinicti does not sign Business Associate Agreements.",
     turnOn: "Turn on HIPAA mode",

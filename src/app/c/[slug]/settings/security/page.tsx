@@ -5,6 +5,7 @@ import { emailConfigured } from "@/lib/email";
 import { maskEmail } from "@/lib/mfa";
 import { Card, CardHeader } from "@/components/ui/card";
 import { HipaaModeControl } from "./hipaa-mode-control";
+import { IdleLockPicker } from "./idle-lock-picker";
 
 /**
  * Settings → Security: the clinic's HIPAA mode (migration 0132).
@@ -59,9 +60,11 @@ export default async function SecurityPage({ params }: { params: Promise<{ slug:
           <h3 className="text-sm font-semibold text-ink-700">{s.whatItDoes}</h3>
           <ul className="grid list-disc gap-1.5 ps-5 text-sm text-ink-700">
             <li>{s.doesCode}</li>
+            <li>{s.doesLock.replace("{n}", String(access.clinic.idleLockMinutes))}</li>
           </ul>
           <p className="text-[0.8125rem] text-ink-400">{s.claim}</p>
         </section>
+        {row.hipaa_mode && <IdleLockPicker slug={slug} minutes={access.clinic.idleLockMinutes} />}
         <HipaaModeControl
           slug={slug}
           on={row.hipaa_mode}

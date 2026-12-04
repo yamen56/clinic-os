@@ -80,6 +80,7 @@ export default async function SignatureSettingsPage({
         slug={slug}
         currentSignature={current}
         hasPin={!!me?.kiosk_pin_hash}
+        hipaaMode={access.clinic.hipaaMode}
         myName={access.session.user.fullName}
         autoSign={!!me?.auto_sign}
         canAutoSign={!!access.memberId && !access.session.impersonatedBy}

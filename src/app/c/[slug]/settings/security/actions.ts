@@ -102,3 +102,29 @@ export async function setHipaaModeAction(
   revalidatePath(`/c/${slug}/settings/security`);
   return { ok: true };
 }
+
+/** How long a screen may sit unused before it locks, in HIPAA mode (migration 0133). */
+export async function setIdleLockMinutesAction(slug: string, minutes: number): Promise<{ ok: true } | Fail> {
+  const access = await requireClinic(slug);
+  if (!can(access, "settings.security")) return { ok: false, error: "forbidden" };
+  if (![5, 10, 15, 30, 60].includes(minutes)) return { ok: false, error: "failed" };
+  await inClinic(access, async (c) => {
+    const r = await c.query(
+      `update clinics set idle_lock_minutes = $2 where id = $1 and idle_lock_minutes <> $2`,
+      [access.clinicId, minutes]
+    );
+    if (!r.rowCount) return;
+    await audit(c, {
+      clinicId: access.clinicId,
+      userId: access.session.user.id,
+      impersonatedBy: access.session.impersonatedBy,
+      action: "clinic.idle_lock.set",
+      entity: "clinic",
+      entityId: access.clinicId,
+      detail: { minutes },
+    });
+  });
+  // The lock screen takes its minutes from the clinic layout.
+  revalidatePath(`/c/${slug}`, "layout");
+  return { ok: true };
+}

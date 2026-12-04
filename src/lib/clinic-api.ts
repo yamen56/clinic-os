@@ -43,13 +43,18 @@ export async function apiClinic(
 
       `mfa_required` is a 401 on purpose: the credentials are not yet enough,
       and the page around the call sends the person to /verify.
+
+      `locked` is a 423 (migration 0133). The session is fine but the screen
+      is locked, and autosave keeps what it could not send (lib/use-autosave).
     */
     const status =
       code === "forbidden" || code === "deleted" || code === "support_required"
         ? 403
         : code === "suspended"
           ? 402
-          : 401;
+          : code === "locked"
+            ? 423
+            : 401;
     return { ok: false, res: NextResponse.json({ error: code }, { status }) };
   }
 

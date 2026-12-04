@@ -8,6 +8,7 @@ import { useI18n } from "@/lib/i18n/client";
 import { LanguageToggle } from "@/components/language-toggle";
 import { InstallApp } from "@/components/pwa";
 import { SignOutForm } from "@/components/sign-out-form";
+import { lockScreenNow, useClinicSecurity } from "@/lib/clinic-security";
 import { exitImpersonationAction } from "@/app/admin/actions";
 import { Avatar } from "@/components/ui/misc";
 import { clinicLogoUrl } from "@/lib/clinic-logo";
@@ -47,6 +48,7 @@ import {
   ChevronRight,
   ChevronLeft,
   LogOut,
+  Lock,
   ShieldAlert,
   X,
 } from "lucide-react";
@@ -162,6 +164,8 @@ export function Shell({
   children: React.ReactNode;
 }) {
   const { t, locale } = useI18n();
+  // HIPAA mode: a Lock button beside sign-out (migration 0133).
+  const { hipaaMode } = useClinicSecurity();
   const pathname = usePathname();
   const [moreOpen, setMoreOpen] = useState(false);
   const [sb, setSb] = useState<SidebarPref>(sidebar);
@@ -694,6 +698,21 @@ export function Shell({
               <span className="hidden sb-mini:block">
                 <LanguageToggle rail onHint={showTip} onHintEnd={hideTip} />
               </span>
+              {hipaaMode && (
+                <button
+                  type="button"
+                  onClick={lockScreenNow}
+                  className="grid h-8 w-8 place-items-center rounded-ctl text-white/55 transition-colors hover:bg-white/8 hover:text-white"
+                  aria-label={t.lock.lockNow}
+                  onMouseEnter={(e) => showTip(e, t.lock.lockNow)}
+                  onMouseLeave={hideTip}
+                  onFocus={(e) => showTip(e, t.lock.lockNow)}
+                  onBlur={hideTip}
+                  data-lock-now
+                >
+                  <Lock className="h-4.5 w-4.5" strokeWidth={1.75} />
+                </button>
+              )}
               <SignOutForm>
                 <button
                   className="grid h-8 w-8 place-items-center rounded-ctl text-white/55 transition-colors hover:bg-white/8 hover:text-white"
@@ -967,6 +986,18 @@ export function Shell({
             <div className="mt-1 flex items-center justify-between gap-2 border-t border-line px-3 pt-3 pb-1">
               <LanguageToggle />
               <ThemeToggle className="me-auto" />
+              {hipaaMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    lockScreenNow();
+                  }}
+                  className="flex touch-manipulation items-center gap-2 py-1.5 text-sm text-ink-500"
+                >
+                  <Lock className="h-4 w-4" /> {t.lock.lockNow}
+                </button>
+              )}
               <SignOutForm>
                 <button className="flex touch-manipulation items-center gap-2 py-1.5 text-sm text-ink-500">
                   <LogOut className="h-4 w-4" /> {t.auth.signOut}

@@ -9,6 +9,7 @@ import {
   onAutosavesSettled,
   retryOrphanedAutosaves,
   routerIsStale,
+  autosaveHeld,
   setAutosaveOwner,
 } from "@/lib/use-autosave";
 
@@ -77,7 +78,9 @@ export function AutosaveGuard({ userId }: { userId: string }) {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         timer = null;
-        if (!hasUnsavedWork() && routerIsStale()) void refresh();
+        // Not while the screen is locked: the server would answer with /unlock
+        // and take the page, and whatever is typed on it, away (migration 0133).
+        if (!hasUnsavedWork() && routerIsStale() && !autosaveHeld()) void refresh();
       }, SETTLE_MS);
     });
     return () => {

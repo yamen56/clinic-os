@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { guardClinic } from "@/lib/guard";
+import { LockHeartbeat } from "@/components/lock-heartbeat";
 import { isUuid } from "@/lib/uuid";
 import { inClinic } from "@/lib/clinic-api";
 import { documentQuestions, isSignerDue, isTerminal, loadSigners } from "@/lib/esign/documents";
@@ -145,6 +146,7 @@ export default async function SignDevicePage({
 
   return (
     <SignWordsProvider words={signWordsFor(data.view.document?.language ?? "ar")}>
+      {access.clinic.hipaaMode && <LockHeartbeat slug={slug} />}
       <KioskSigning
         slug={slug}
         docId={docId}

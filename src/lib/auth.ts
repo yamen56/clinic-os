@@ -5,6 +5,7 @@ import bcrypt from "bcryptjs";
 import type { PoolClient } from "pg";
 import { withSystem, readOneShot, safeLiteral } from "./db";
 import { requestMeta, trimUserAgent } from "./request-meta";
+import { audit } from "./audit";
 import {
   accessLevelOf,
   allCapabilities,
@@ -92,6 +93,8 @@ export type ClinicProfile = {
    * a second query.
    */
   hipaaMode: boolean;
+  /** Minutes without use before a screen locks, in HIPAA mode (migration 0133). */
+  idleLockMinutes: number;
 };
 
 export type Membership = ClinicProfile & {
@@ -136,6 +139,11 @@ export type SessionInfo = {
    * A HIPAA-mode clinic refuses a session without it (`requireClinic`).
    */
   mfaAt: string | null;
+  /**
+   * Seconds since a screen on this session was last used, by the database
+   * clock (`sessions.active_at`, migration 0133). Only heartbeats move it.
+   */
+  idleSeconds: number;
   memberships: Membership[];
   /**
    * What this person may do in the agency panel. All false for everybody who
@@ -344,12 +352,13 @@ const CLINIC_JSON = `json_build_object(
   'logoPath', cl.logo_path, 'defaultLocale', cl.default_locale,
   'subscriptionStatus', cl.subscription_status, 'vocabulary', cl.vocabulary,
   'features', cl.features, 'deletedAt', cl.deleted_at, 'groupId', cl.group_id,
-  'hipaaMode', cl.hipaa_mode
+  'hipaaMode', cl.hipaa_mode, 'idleLockMinutes', cl.idle_lock_minutes
 )`;
 
 type SessionRow = {
   session_id: string;
   mfa_at: string | null;
+  idle_seconds: number;
   impersonated_by: string | null;
   support_visit_id: string | null;
   support_clinic_id: string | null;
@@ -415,6 +424,7 @@ export const getSession = cache(async (): Promise<SessionInfo | null> => {
         where sv.id = t.support_visit_id and sv.ended_at is null
      )
      select s.id as session_id, s.impersonated_by, s.mfa_at,
+            greatest(0, extract(epoch from now() - s.active_at))::int as idle_seconds,
             sv.id as support_visit_id, sv.clinic_id as support_clinic_id,
             u.id, u.email, u.full_name, u.phone_e164, u.is_super_admin, u.admin_permissions,
             u.locale, u.settings,
@@ -439,6 +449,7 @@ export const getSession = cache(async (): Promise<SessionInfo | null> => {
   return {
     sessionId: row.session_id,
     mfaAt: row.mfa_at ? new Date(row.mfa_at).toISOString() : null,
+    idleSeconds: Number(row.idle_seconds) || 0,
     impersonatedBy: row.impersonated_by,
     supportVisit:
       row.support_visit_id && row.support_clinic_id
@@ -518,6 +529,8 @@ export class AuthError extends Error {
      * - `support_required`: an agency admin outside a support visit for this clinic.
      * - `mfa_required`: signed in, but this session hasn't passed the emailed
      *   second step that a HIPAA-mode clinic, or the agency panel, asks for.
+     * - `locked`: a HIPAA-mode clinic's screen went unused for longer than the
+     *   clinic allows; /unlock or the lock screen opens it again.
      */
     public code:
       | "unauthenticated"
@@ -526,6 +539,7 @@ export class AuthError extends Error {
       | "deleted"
       | "support_required"
       | "mfa_required"
+      | "locked"
   ) {
     super(code);
   }
@@ -622,6 +636,36 @@ export function hasFullControl(access: ClinicAccess): boolean {
   return access.isOwner || access.accessLevel === "full";
 }
 
+/** Minutes past the clinic's lock time before the server refuses: the browser always locks first. */
+export const LOCK_GRACE_MINUTES = 2;
+/** Hours without use after which a HIPAA-mode session is over, not just locked. */
+export const IDLE_SIGN_OUT_HOURS = 12;
+
+/**
+ * The lock screen's backstop on the server (migration 0133).
+ *
+ * The browser locks on its own clock and tells the server. This catches
+ * whatever it missed: a closed laptop, a tab with its timers frozen, a cookie
+ * used from somewhere else. Past 12 hours the session is deleted rather than
+ * locked. Otherwise /login would see a live session, send the person back
+ * into the clinic, and loop.
+ */
+async function enforceIdleLock(s: SessionInfo, minutes: number): Promise<void> {
+  if (s.idleSeconds > IDLE_SIGN_OUT_HOURS * 3600) {
+    await withSystem((c) => c.query(`delete from sessions where id = $1`, [s.sessionId]));
+    await withSystem((c) =>
+      audit(c, {
+        userId: s.user.id,
+        action: "auth.idle.signed_out",
+        entity: "session",
+        entityId: s.sessionId,
+      })
+    ).catch(() => {});
+    throw new AuthError("unauthenticated");
+  }
+  if (s.idleSeconds > ((minutes || 15) + LOCK_GRACE_MINUTES) * 60) throw new AuthError("locked");
+}
+
 /**
  * Access check for a clinic workspace. An agency admin with no membership gets
  * owner-level access, but only inside a support visit opened for this clinic.
@@ -646,6 +690,7 @@ export async function requireClinic(slug: string): Promise<ClinicAccess> {
       predates the switch being turned on is caught on its next request.
     */
     if (m.hipaaMode && !s.mfaAt) throw new AuthError("mfa_required");
+    if (m.hipaaMode) await enforceIdleLock(s, m.idleLockMinutes);
     return {
       session: s,
       clinicId: m.clinicId,
@@ -686,6 +731,7 @@ export async function requireClinic(slug: string): Promise<ClinicAccess> {
     }
     // The clinic's own rule binds its support visitors too.
     if (clinic.hipaaMode && !s.mfaAt) throw new AuthError("mfa_required");
+    if (clinic.hipaaMode) await enforceIdleLock(s, clinic.idleLockMinutes);
     const features = resolveFeatures(clinic.features as unknown as Record<string, unknown>);
     return {
       session: s,

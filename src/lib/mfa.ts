@@ -179,7 +179,9 @@ export async function verifySessionCode(
   await withSystem((c) =>
     c.query(
       `update sessions
-          set mfa_at = now(), mfa_code_hash = null, mfa_code_sent_at = null, mfa_code_attempts = 0
+          set mfa_at = now(), mfa_code_hash = null, mfa_code_sent_at = null, mfa_code_attempts = 0,
+              -- Waiting for the email is not leaving the screen (migration 0133).
+              active_at = now()
         where id = $1`,
       [s.sessionId]
     )

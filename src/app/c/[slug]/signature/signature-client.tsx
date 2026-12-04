@@ -24,6 +24,7 @@ export function SignatureSettings({
   slug,
   currentSignature,
   hasPin,
+  hipaaMode = false,
   myName,
   autoSign,
   canAutoSign,
@@ -32,6 +33,8 @@ export function SignatureSettings({
   slug: string;
   currentSignature: string | null;
   hasPin: boolean;
+  /** HIPAA mode: the PIN also opens the lock screen, so changing it needs the current PIN or the password. */
+  hipaaMode?: boolean;
   myName: string;
   /** Their own standing instruction to be signed for (clinic_members.auto_sign_documents). */
   autoSign: boolean;
@@ -62,6 +65,7 @@ export function SignatureSettings({
   const [hasInk, setHasInk] = useState(false);
   const [pin, setPin] = useState("");
   const [pin2, setPin2] = useState("");
+  const [current, setCurrent] = useState("");
   const [pinError, setPinError] = useState<string | null>(null);
   const padRef = useRef<SignaturePadHandle>(null);
 
@@ -92,14 +96,21 @@ export function SignatureSettings({
         setPinError(t.mySignature.pinMismatch);
         return;
       }
-      const r = await setKioskPinAction(slug, pin);
+      const r = await setKioskPinAction(slug, pin, hipaaMode ? current : undefined);
       if (r.error) {
-        setPinError(t.mySignature.pinTooShort);
+        setPinError(
+          r.error === "pinCurrentWrong"
+            ? t.mySignature.pinCurrentWrong
+            : r.error === "pinNeedsPassword"
+              ? t.mySignature.pinNeedsPassword
+              : t.mySignature.pinTooShort
+        );
         return;
       }
       toast(t.mySignature.pinSet);
       setPin("");
       setPin2("");
+      setCurrent("");
     });
 
   return (
@@ -191,6 +202,20 @@ export function SignatureSettings({
           </p>
         </div>
         <div className="grid gap-4 p-5 sm:grid-cols-2">
+          {hipaaMode && (
+            <div className="sm:col-span-2">
+              <Field label={t.mySignature.pinCurrent}>
+                <Input
+                  type="password"
+                  dir="ltr"
+                  autoComplete="current-password"
+                  value={current}
+                  onChange={(e) => setCurrent(e.target.value)}
+                  data-pin-current
+                />
+              </Field>
+            </div>
+          )}
           <Field label={hasPin ? t.mySignature.changePin : t.mySignature.setPin} hint={t.mySignature.pinDigits}>
             <Input
               type="tel"
@@ -212,7 +237,7 @@ export function SignatureSettings({
             />
           </Field>
           <div className="sm:col-span-2">
-            <Button onClick={savePin} loading={pending} disabled={!pin || !pin2}>
+            <Button onClick={savePin} loading={pending} disabled={!pin || !pin2 || (hipaaMode && !current)}>
               {t.common.save}
             </Button>
           </div>

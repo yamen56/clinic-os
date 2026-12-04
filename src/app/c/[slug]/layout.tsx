@@ -4,6 +4,9 @@ import { inClinic } from "@/lib/clinic-api";
 import { ServiceWorkerRegistrar } from "@/components/pwa";
 import { PermissionsPrompt } from "@/components/permissions-prompt";
 import { AutosaveGuard } from "@/components/autosave-guard";
+import { IdleLock } from "@/components/idle-lock";
+import { ClinicSecurityProvider } from "@/lib/clinic-security";
+import { maskEmail } from "@/lib/mfa";
 import { Shell } from "./shell";
 import { getLocale } from "@/lib/i18n";
 import { dictSources } from "@/lib/i18n/asset";
@@ -65,6 +68,9 @@ export default async function ClinicLayout({
          (select count(*)::int from documents
            where clinic_id = $1 and status in ('sent', 'partially_signed')) as pending_documents,
          (select avatar_path is not null from users where id = $2) as has_photo,
+         -- How the lock screen can be opened (HIPAA mode, migration 0133).
+         (select kiosk_pin_hash is not null from users where id = $2) as has_pin,
+         (select password_hash is not null from users where id = $2) as has_password,
          -- The bell's count, and what this person wants done with a new one.
          (select count(*)::int from notifications where user_id = $2 and read_at is null) as notif_unread,
          -- The team chat's badge: what this person has not read in threads they have not muted.
@@ -122,6 +128,8 @@ export default async function ClinicLayout({
       unread: number;
       pending_documents: number;
       has_photo: boolean;
+      has_pin: boolean;
+      has_password: boolean;
       notif_unread: number;
       notification_prefs: Record<string, unknown> | null;
       server_now: Date;
@@ -190,6 +198,7 @@ export default async function ClinicLayout({
         } as React.CSSProperties
       }
     >
+    <ClinicSecurityProvider value={{ hipaaMode: clinic.hipaaMode }}>
     <Shell
       clinic={{
         id: clinic.id,
@@ -255,8 +264,20 @@ export default async function ClinicLayout({
       {/* The installed app asks, once, for what it needs: notifications, camera, microphone (2026-11-20). */}
       {!access.isImpersonating && <PermissionsPrompt />}
       <AutosaveGuard userId={access.session.user.id} />
+      {/* HIPAA mode: the screen locks after the clinic's minutes without use (migration 0133). */}
+      {clinic.hipaaMode && (
+        <IdleLock
+          slug={clinic.slug}
+          minutes={clinic.idleLockMinutes}
+          hasPin={!!chrome.has_pin}
+          hasPassword={!!chrome.has_password}
+          sentTo={maskEmail(access.session.user.email)}
+          userName={access.session.user.fullName}
+        />
+      )}
       {children}
     </Shell>
+    </ClinicSecurityProvider>
     </div>
     </I18nProvider>
   );

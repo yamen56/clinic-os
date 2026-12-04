@@ -51,6 +51,8 @@ export function middleware(req: NextRequest) {
     pathname.startsWith("/sign-device/") ||
     // The emailed second step: a session already exists, it just isn't enough yet.
     pathname === "/verify" ||
+    // The lock screen for a fresh page load (HIPAA mode, migration 0133).
+    pathname === "/unlock" ||
     pathname === "/";
 
   if (isProtected && !hasSession) {
@@ -66,6 +68,17 @@ export function middleware(req: NextRequest) {
     // and the browser may reuse it for the next visitor.
     res.headers.set("Cache-Control", "no-store");
     return res;
+  }
+  /*
+    The page asked for, handed to the clinic guard (lib/guard.ts). When the
+    guard sends someone to /verify or /unlock, they come back to this page and
+    not to the front of the clinic. It is set here, never taken from the
+    client, and the guard uses it only inside the same clinic.
+  */
+  if (pathname.startsWith("/c/")) {
+    const headers = new Headers(req.headers);
+    headers.set("x-cos-path", pathname + req.nextUrl.search);
+    return NextResponse.next({ request: { headers } });
   }
   return NextResponse.next();
 }
@@ -97,6 +110,7 @@ export const config = {
     "/login",
     "/forgot",
     "/verify",
+    "/unlock",
     "/api/public/:path*",
     // Machines carry a key, not a session, so they meet the same floor — and a
     // flood of made-up keys is refused here before each costs a key lookup.

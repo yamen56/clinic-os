@@ -988,16 +988,66 @@ export async function saveMySignatureAction(
   });
 }
 
-export async function setKioskPinAction(slug: string, pin: string): Promise<{ error?: string }> {
+/**
+ * Sets the person's PIN, which opens the signing tablet and, in HIPAA mode,
+ * the lock screen (migration 0133).
+ *
+ * In HIPAA mode the current PIN or the password must be given first.
+ * Otherwise anyone at a screen left unlocked could set a PIN of their own and
+ * use it later to open the lock screen. Wrong answers share the tablet's
+ * throttle, so this is no back door for guessing the PIN.
+ */
+export async function setKioskPinAction(
+  slug: string,
+  pin: string,
+  current?: string
+): Promise<{ error?: string }> {
   const access = await requireClinic(slug);
   if (!/^\d{4,8}$/.test(pin)) return bad("pinTooShort");
-  const { hashPassword } = await import("@/lib/auth");
-  await inClinic(access, (c) =>
-    c.query(`update users set kiosk_pin_hash = $2 where id = $1`, [
-      access.session.user.id,
-      hashPassword(pin),
-    ])
-  );
+  const { hashPassword, verifyPassword } = await import("@/lib/auth");
+  const userId = access.session.user.id;
+  if (access.clinic.hipaaMode) {
+    const key = `kiosk:${userId}`;
+    if (!(await rateLimitPeek(key, KIOSK_FAILS, KIOSK_WINDOW_MS))) return bad("pinCurrentWrong");
+    const u = await inClinic(access, async (c) => {
+      const r = await c.query<{ kiosk_pin_hash: string | null; password_hash: string | null }>(
+        `select kiosk_pin_hash, password_hash from users where id = $1`,
+        [userId]
+      );
+      return r.rows[0];
+    });
+    if (!u?.kiosk_pin_hash && !u?.password_hash) return bad("pinNeedsPassword");
+    const proof = String(current ?? "");
+    const good =
+      !!proof &&
+      ((!!u.kiosk_pin_hash && verifyPassword(proof, u.kiosk_pin_hash)) ||
+        (!!u.password_hash && verifyPassword(proof, u.password_hash)));
+    if (!good) {
+      await rateLimitShared(key, KIOSK_FAILS, KIOSK_WINDOW_MS);
+      await inClinic(access, (c) =>
+        audit(c, {
+          clinicId: access.clinicId,
+          userId,
+          impersonatedBy: access.session.impersonatedBy,
+          action: "auth.pin.change_failed",
+          entity: "user",
+          entityId: userId,
+        })
+      );
+      return bad("pinCurrentWrong");
+    }
+  }
+  await inClinic(access, async (c) => {
+    await c.query(`update users set kiosk_pin_hash = $2 where id = $1`, [userId, hashPassword(pin)]);
+    await audit(c, {
+      clinicId: access.clinicId,
+      userId,
+      impersonatedBy: access.session.impersonatedBy,
+      action: "auth.pin.set",
+      entity: "user",
+      entityId: userId,
+    });
+  });
   revalidatePath(`/c/${slug}/signature`);
   return {};
 }

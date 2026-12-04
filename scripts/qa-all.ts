@@ -99,6 +99,7 @@ const SUITES = [
   ["sessions: idle timeout and the password again", "scripts/qa-session-hardening.ts"],
   ["hardening: audit log, sessions, sign-in trail, codes", "scripts/qa-hardening.ts"],
   ["HIPAA mode: emailed sign-in code, trusted devices, the switch", "scripts/qa-mfa.ts"],
+  ["HIPAA mode: the lock screen, PIN unlock, 12-hour sign-out", "scripts/qa-idle-lock.ts"],
   // Both shipped without being registered, so neither had ever run in CI.
   ["sign-in: Google, and every way it says no", "scripts/qa-google-signin.ts"],
   ["sign-in: Apple, and every way it says no", "scripts/qa-apple-signin.ts"],

@@ -83,6 +83,25 @@ export function clearAutosaveQueue(): void {
   } catch {}
 }
 
+/**
+ * While the lock screen is up (migration 0133) a failed save waits instead of
+ * retrying every second: the server answers 423 until the screen is unlocked.
+ * The lock screen turns retries back on and flushes everything at once.
+ */
+let retriesPaused = false;
+
+export function pauseAutosaveRetries(on: boolean): void {
+  retriesPaused = on;
+  // Unlocked: whatever waited for the saves to settle (the page refresh in
+  // AutosaveGuard) runs now, against a server that will answer it.
+  if (!on && !hasUnsavedWork()) for (const fn of settledListeners) fn();
+}
+
+/** True while the screen is locked: nothing should ask the server to re-render the page. */
+export function autosaveHeld(): boolean {
+  return retriesPaused;
+}
+
 /** True while anything typed has not been confirmed by the server. */
 export function hasUnsavedWork(): boolean {
   if (chains.size) return true;
@@ -319,7 +338,7 @@ export function useAutosave(opts: {
 
         if (out.kind === "failed") {
           show(navigator.onLine ? "error" : "offline");
-          if (alive.current && !timer.current) {
+          if (alive.current && !timer.current && !retriesPaused) {
             timer.current = setTimeout(() => {
               timer.current = null;
               void flush();

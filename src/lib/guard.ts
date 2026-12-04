@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { headers } from "next/headers";
 import {
   AuthError,
   can,
@@ -17,6 +18,21 @@ import type { AdminCapability } from "./admin-permissions";
 /** Where a session goes to pass the emailed second step, and back from. */
 function verifyPath(next: string): string {
   return `/verify?next=${encodeURIComponent(next)}`;
+}
+
+/**
+ * The page inside this clinic that was asked for, from the middleware's
+ * `x-cos-path`, so /verify and /unlock lead back to it. Anything outside
+ * `/c/<slug>` falls back to the clinic's front page.
+ */
+async function pageAskedFor(slug: string): Promise<string> {
+  const home = `/c/${slug}`;
+  try {
+    const p = (await headers()).get("x-cos-path") ?? "";
+    return p === home || p.startsWith(`${home}/`) || p.startsWith(`${home}?`) ? p : home;
+  } catch {
+    return home;
+  }
 }
 
 export async function guardAdmin(): Promise<SessionInfo> {
@@ -76,7 +92,9 @@ export async function guardClinic(slug: string): Promise<ClinicAccess> {
       // for the reason and starts the visit — not to a dead end.
       if (e.code === "support_required") redirect(`/admin/clinics/${encodeURIComponent(slug)}`);
       // HIPAA mode: the emailed code first, then back to this clinic.
-      if (e.code === "mfa_required") redirect(verifyPath(`/c/${slug}`));
+      if (e.code === "mfa_required") redirect(verifyPath(await pageAskedFor(slug)));
+      // HIPAA mode: a screen left unused. A fresh page load lands here; an open page shows its own lock screen.
+      if (e.code === "locked") redirect(`/unlock?next=${encodeURIComponent(await pageAskedFor(slug))}`);
     }
     redirect("/login");
   }
