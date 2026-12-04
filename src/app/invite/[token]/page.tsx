@@ -92,6 +92,7 @@ export default async function InvitePage({
             heading={t.invite.heading.replace("{clinic}", clinic)}
             sub={t.invite.sub.replace("{email}", info.email)}
             submitLabel={t.invite.submit}
+            minLength={info.minPassword}
           />
           <AcceptanceNote t={t.invite} />
         </div>

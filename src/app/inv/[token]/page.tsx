@@ -6,6 +6,8 @@ import { asTaxCategory, taxBreakdown } from "@/lib/invoices";
 import QRCode from "qrcode";
 import { PoweredBy, PrivacyLink } from "@/components/powered-by";
 import { whiteLabelSql } from "@/lib/white-label";
+import { INVOICE_LINK_EXPIRED_SQL, invoicePrintKeyValid } from "@/lib/invoice-link";
+import { LinkExpired } from "@/components/link-expired";
 
 export const metadata: Metadata = { robots: { index: false } };
 
@@ -19,7 +21,8 @@ async function loadInvoice(token: string) {
                 cl.phone_e164 as clinic_phone, cl.default_locale, cl.timezone,
                 cl.invoice_footer, cl.payment_instructions, cl.invoice_tax_label,
                 es.tax_number as seller_tax_number, es.registered_name as seller_registered_name,
-                orig.number as corrects_number
+                orig.number as corrects_number,
+                ${INVOICE_LINK_EXPIRED_SQL} as link_expired
          from invoices i
          join patients p on p.id = i.patient_id
          join clinics cl on cl.id = i.clinic_id
@@ -52,12 +55,16 @@ export default async function PublicInvoicePage({
   searchParams,
 }: {
   params: Promise<{ token: string }>;
-  searchParams: Promise<{ print?: string }>;
+  searchParams: Promise<{ print?: string; exp?: string; sig?: string }>;
 }) {
   const { token } = await params;
-  const { print } = await searchParams;
+  const { print, exp, sig } = await searchParams;
   const data = await loadInvoice(token);
   if (!data) notFound();
+  // HIPAA mode: a settled invoice's link runs out; the clinic's own PDF render carries a key.
+  if (data.inv.link_expired && !invoicePrintKeyValid("inv", token, exp, sig)) {
+    return <LinkExpired locale={data.inv.default_locale === "en" ? "en" : "ar"} />;
+  }
   const { inv, items, payments } = data;
 
   const isAr = inv.default_locale !== "en";

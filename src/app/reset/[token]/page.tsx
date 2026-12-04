@@ -24,6 +24,7 @@ export default async function ResetPage({
           heading={t.auth.resetTitle}
           sub={t.auth.resetSub.replace("{email}", info.email)}
           submitLabel={t.auth.resetSubmit}
+          minLength={info.minPassword}
         />
       ) : (
         <div className="w-full max-w-[420px] rounded-modal border border-line bg-surface p-6 text-center shadow-modal">

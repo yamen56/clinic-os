@@ -61,6 +61,11 @@ export default async function SecurityPage({ params }: { params: Promise<{ slug:
           <ul className="grid list-disc gap-1.5 ps-5 text-sm text-ink-700">
             <li>{s.doesCode}</li>
             <li>{s.doesLock.replace("{n}", String(access.clinic.idleLockMinutes))}</li>
+            <li>{s.doesPrivate}</li>
+            <li>{s.doesNoCopies}</li>
+            <li>{s.doesOff}</li>
+            <li>{s.doesPasswords}</li>
+            <li>{s.doesAlerts}</li>
           </ul>
           <p className="text-[0.8125rem] text-ink-400">{s.claim}</p>
         </section>

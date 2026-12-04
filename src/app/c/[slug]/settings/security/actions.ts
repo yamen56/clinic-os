@@ -73,6 +73,24 @@ export async function setHipaaModeAction(
       entity: "clinic",
       entityId: access.clinicId,
     });
+    /*
+      The AI receptionist reads patients' WhatsApp messages through Anthropic,
+      and the clinic has no agreement with Anthropic: HIPAA mode switches it
+      off, and the AI page will not switch it back on while the mode stays.
+    */
+    if (on) {
+      const ai = await c.query(`update ai_agents set enabled = false where clinic_id = $1 and enabled`, [access.clinicId]);
+      if (ai.rowCount)
+        await audit(c, {
+          clinicId: access.clinicId,
+          userId,
+          impersonatedBy: access.session.impersonatedBy,
+          action: "ai.settings.update",
+          entity: "ai_agent",
+          entityId: access.clinicId,
+          detail: { enabled: false, by: "hipaa_mode" },
+        });
+    }
     const owners = await c.query<{ user_id: string; locale: string | null }>(
       `select cm.user_id, u.locale
          from clinic_members cm join users u on u.id = cm.user_id

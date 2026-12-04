@@ -6,7 +6,7 @@ import { createContext, useContext, type ReactNode } from "react";
  * The clinic's HIPAA mode, for client components (migration 0132).
  *
  * Set by the clinic layout. A screen reads it to leave out what the mode
- * withholds: the Lock button in the shell now, and browser dictation later.
+ * withholds: the Lock button in the shell, and browser dictation.
  */
 export type ClinicSecurity = { hipaaMode: boolean };
 

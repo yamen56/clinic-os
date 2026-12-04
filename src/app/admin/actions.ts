@@ -18,6 +18,7 @@ import { appUrl } from "@/lib/urls";
 import { withSystem } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { notifyUser } from "@/lib/notify";
+import { alertOwners } from "@/lib/security-alerts";
 import { normalizePhone } from "@/lib/phone";
 import { sanitizeHtml } from "@/lib/esign/render";
 import { deleteClinicFiles } from "@/lib/storage";
@@ -895,6 +896,8 @@ export async function impersonateAction(
       entityId: visitId,
       detail: { reason: why },
     });
+    // HIPAA mode: the owners are told the moment support is in, with the reason given.
+    await alertOwners(c, clinicId, { kind: "support_visit", who: s.user.fullName, reason: why });
     await c.query(`delete from sessions where id = $1`, [s.sessionId]);
     return insertSession(c, s.user.id, {
       impersonatedBy: s.user.id,

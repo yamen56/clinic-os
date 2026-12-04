@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useI18n } from "@/lib/i18n/client";
+import { useClinicSecurity } from "@/lib/clinic-security";
 import { PageHeader, Card, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Field, Input, NumberInput, Select, Textarea, Toggle } from "@/components/ui/input";
@@ -66,6 +67,7 @@ export function AiClient({
   usage: UsageRow[];
 }) {
   const { t } = useI18n();
+  const { hipaaMode } = useClinicSecurity();
   const { toast } = useToast();
   const [tab, setTab] = useState(initialTab);
   const [a, setA] = useState(initialAgent);
@@ -89,7 +91,9 @@ export function AiClient({
         model: next.model,
       });
       if (r.error) {
-        toast(t.common.genericError, "error");
+        // HIPAA mode came on in another tab: the switch goes back to where it was.
+        if (r.error === "hipaa") setA((cur) => ({ ...cur, enabled: false }));
+        toast(r.error === "hipaa" ? t.ai.hipaaOff : t.common.genericError, "error");
         return;
       }
       toast(t.common.saved);
@@ -127,7 +131,7 @@ export function AiClient({
             */}
             <Toggle
               checked={a.enabled}
-              disabled={!hasApiKey && !a.enabled}
+              disabled={(!hasApiKey || hipaaMode) && !a.enabled}
               onChange={(v) => save({ enabled: v })}
               label={t.ai.enable}
             />
@@ -138,6 +142,15 @@ export function AiClient({
         }
       />
 
+      {hipaaMode && (
+        <div
+          className="mb-4 flex items-center gap-2.5 rounded-card border border-line bg-surface px-4 py-3 text-[0.8125rem] text-ink-700"
+          data-ai-hipaa
+        >
+          <ShieldCheck className="h-4 w-4 shrink-0 text-brand-700" />
+          {t.ai.hipaaOff}
+        </div>
+      )}
       {!hasApiKey && (
         <div className="mb-4 flex items-center gap-2.5 rounded-card border border-st-pending/30 bg-st-pending-soft px-4 py-3 text-[0.8125rem] text-st-pending">
           <AlertTriangle className="h-4 w-4 shrink-0" />

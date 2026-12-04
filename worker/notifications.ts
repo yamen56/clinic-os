@@ -59,6 +59,8 @@ export type Pending = {
   actor_id?: string | null;
   actor_member_id?: string | null;
   actor_has_photo?: boolean | null;
+  /** HIPAA mode (0132): the phone is told only that something came. */
+  hipaa_mode?: boolean | null;
 };
 
 async function unreadCount(c: PoolClient, userId: string): Promise<number> {
@@ -146,7 +148,8 @@ export async function deliverPending() {
                 coalesce(nullif(cl.name_ar, ''), cl.name) as clinic_name,
                 (select count(*)::int from clinic_members m join clinics mc on mc.id = m.clinic_id
                   where m.user_id = n.user_id and m.active and mc.deleted_at is null) as clinic_count,
-                n.actor_id, acm.id as actor_member_id, au.avatar_path is not null as actor_has_photo
+                n.actor_id, acm.id as actor_member_id, au.avatar_path is not null as actor_has_photo,
+                coalesce(cl.hipaa_mode, false) as hipaa_mode
            from notifications n
            join users u on u.id = n.user_id
            left join clinics cl on cl.id = n.clinic_id
@@ -236,11 +239,36 @@ async function teamExtras(c: PoolClient, n: Pending): Promise<Partial<PushPayloa
   return extras;
 }
 
+/**
+ * Kinds that never carry a patient's details, so HIPAA mode leaves their words
+ * alone: the device test, and the owner's security alerts, which must be read
+ * at a glance.
+ */
+const SAYS_NOTHING_PRIVATE = new Set(["test", "security_alert"]);
+
+/**
+ * What a HIPAA-mode clinic's notification looks like on a lock screen: that
+ * something came, and from which clinic when the person works at several.
+ * No patient, no message text, no photo and no Reply, since a reply typed on
+ * a lock screen would skip the app's own lock. Exported for the QA.
+ */
+export function privatePush(n: Pending): Pick<PushPayload, "title" | "body" | "lang"> | null {
+  if (!n.hipaa_mode || SAYS_NOTHING_PRIVATE.has(n.kind)) return null;
+  const lang = asLocale(n.locale);
+  const L = NT[lang];
+  return {
+    title: (n.clinic_count ?? 0) > 1 && n.clinic_name ? `${n.clinic_name} · ${L.privateTitle}` : L.privateTitle,
+    body: L.privateBody,
+    lang,
+  };
+}
+
 async function pushOne(c: PoolClient, n: Pending) {
   const d = deliveryFor(n.kind);
+  const hidden = privatePush(n);
   let sent = 0;
   try {
-    const extras = await teamExtras(c, n).catch(() => ({}));
+    const extras = hidden ? {} : await teamExtras(c, n).catch(() => ({}));
     sent = await pushToUser(
       c,
       n.user_id,
@@ -269,6 +297,7 @@ async function pushOne(c: PoolClient, n: Pending) {
         id: n.id,
         badge: await unreadCount(c, n.user_id),
         ...extras,
+        ...hidden,
       },
       { urgency: d.prompt ? "high" : "normal", ttl: d.ttl }
     );
@@ -294,7 +323,14 @@ async function pushOne(c: PoolClient, n: Pending) {
       await c.query(
         `insert into messages (clinic_id, conversation_id, direction, sender_kind, msg_type, body, status)
          values ($1, $2, 'out', 'system', 'text', $3, 'queued')`,
-        [n.clinic_id, conv.rows[0].id, `${n.title}\n${n.body ?? ""}`.trim()]
+        [
+          n.clinic_id,
+          conv.rows[0].id,
+          // HIPAA mode: a WhatsApp chat is a lock screen too.
+          hidden
+            ? NT[asLocale(n.locale)].privateWhatsApp(n.clinic_name ?? "")
+            : `${n.title}\n${n.body ?? ""}`.trim(),
+        ]
       );
     }
   }

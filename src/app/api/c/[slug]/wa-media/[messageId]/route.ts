@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { isUuid } from "@/lib/uuid";
 import { apiClinic, inClinic } from "@/lib/clinic-api";
 import { openFile } from "@/lib/storage";
-import { fileResponseHeaders } from "@/lib/download";
+import { fileResponseHeaders, phiCache } from "@/lib/download";
 
 export async function GET(
   _req: Request,
@@ -35,7 +35,7 @@ export async function GET(
       declaredType: meta.media_mime,
       fileName: meta.media_name ?? "media",
       size: f.size,
-      cacheControl: "private, max-age=86400",
+      cacheControl: phiCache(g.access, "private, max-age=86400"),
     }),
   });
 }

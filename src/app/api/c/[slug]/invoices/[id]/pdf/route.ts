@@ -6,6 +6,7 @@ import { invoiceDaySql, invoiceScopeSql } from "@/lib/invoice-scope";
 import { renderUrlToPdf } from "@/lib/pdf";
 import { saveFile, readFileBuffer } from "@/lib/storage";
 import { enqueueEinvoiceSubmit } from "@/lib/einvoice/jobs";
+import { invoicePrintUrl } from "@/lib/invoice-link";
 
 /** On-demand branded PDF for an invoice (cached in storage after first render). */
 export async function GET(_req: Request, ctx: { params: Promise<{ slug: string; id: string }> }) {
@@ -65,7 +66,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ slug: string; 
   if (inv.pdf_path) pdf = await readFileBuffer(inv.pdf_path);
   if (!pdf) {
     const base = process.env.APP_URL || "http://localhost:3000";
-    pdf = await renderUrlToPdf(`${base}/inv/${inv.public_token}?print=1`);
+    pdf = await renderUrlToPdf(invoicePrintUrl(base, "inv", inv.public_token));
     const saved = await saveFile(g.access.clinicId, "invoices", `${inv.number}.pdf`, pdf);
     await inClinic(g.access, (c) =>
       c.query(`update invoices set pdf_path = $2 where id = $1`, [id, saved.storagePath])

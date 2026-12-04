@@ -72,6 +72,10 @@ const ar = {
   testBody: "إن وصلك هذا فالإشعارات تعمل على هذا الجهاز.",
   heldTitle: (n: number) => `${n} إشعارات جديدة`,
   heldBody: "وصلت أثناء ساعات الهدوء.",
+  // HIPAA mode (0132): the lock screen says only that something came, never what.
+  privateTitle: "إشعار جديد",
+  privateBody: "افتحه في التطبيق لقراءته.",
+  privateWhatsApp: (clinic: string) => `${clinic ? `${clinic}: ` : ""}لديك إشعار جديد. افتح التطبيق لقراءته.`,
   aiBooked: (p: string) => `حجز جديد من المساعد الذكي: ${p}`,
   handoffTitle: (doctor: string, p: string) => `${doctor} أنهى زيارة ${p}`,
   handoffNext: (days: number) => {
@@ -140,6 +144,9 @@ const en: typeof ar = {
   testBody: "If you can see this, notifications work on this device.",
   heldTitle: (n) => `${n} new notifications`,
   heldBody: "They arrived during your quiet hours.",
+  privateTitle: "New notification",
+  privateBody: "Open the app to read it.",
+  privateWhatsApp: (clinic) => `${clinic ? `${clinic}: ` : ""}You have a new notification. Open the app to read it.`,
   aiBooked: (p) => `New booking by the AI receptionist: ${p}`,
   handoffTitle: (doctor, p) => `${doctor} finished with ${p}`,
   handoffNext: (days) => `Book the next visit in ${days % 7 === 0 && days < 56 ? `${days / 7} ${days === 7 ? "week" : "weeks"}` : days === 182 ? "6 months" : days % 30 === 0 ? `${days / 30} ${days === 30 ? "month" : "months"}` : `${days} days`}`,

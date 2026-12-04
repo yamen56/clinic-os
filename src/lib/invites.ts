@@ -54,6 +54,11 @@ export async function createAuthToken(
   return raw;
 }
 
+/** The shortest password anyone may choose. */
+export const PASSWORD_MIN = 8;
+/** In HIPAA mode (0132): for anyone who works at, or is joining, a clinic with it on. */
+export const HIPAA_PASSWORD_MIN = 12;
+
 export type TokenInfo = {
   id: string;
   userId: string;
@@ -70,6 +75,8 @@ export type TokenInfo = {
    * membership is already active, and the person only needs to sign in.
    */
   hasPassword: boolean;
+  /** PASSWORD_MIN, or HIPAA_PASSWORD_MIN when any of their clinics is in HIPAA mode. */
+  minPassword: number;
 };
 
 /** Resolves a raw token, or null when missing, expired or already used. */
@@ -79,7 +86,11 @@ export async function readAuthToken(raw: string, purpose: Purpose): Promise<Toke
     const r = await c.query(
       `select t.id, t.user_id, t.clinic_id, t.purpose, t.token_hash,
               u.email, u.full_name, u.locale, u.password_hash is not null as has_password,
-              cl.name as clinic_name, cl.slug as clinic_slug
+              cl.name as clinic_name, cl.slug as clinic_slug,
+              coalesce(cl.hipaa_mode, false) or exists (
+                select 1 from clinic_members m join clinics hc on hc.id = m.clinic_id
+                 where m.user_id = t.user_id and m.active and hc.hipaa_mode and hc.deleted_at is null
+              ) as hipaa
        from auth_tokens t
        join users u on u.id = t.user_id
        left join clinics cl on cl.id = t.clinic_id
@@ -106,6 +117,7 @@ export async function readAuthToken(raw: string, purpose: Purpose): Promise<Toke
       clinicSlug: row.clinic_slug,
       locale: row.locale === "en" ? "en" : "ar",
       hasPassword: row.has_password === true,
+      minPassword: row.hipaa ? HIPAA_PASSWORD_MIN : PASSWORD_MIN,
     };
   });
 }

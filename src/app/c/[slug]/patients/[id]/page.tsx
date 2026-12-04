@@ -75,6 +75,8 @@ export default async function PatientProfilePage({
     prescriptions: can(access, "patients.prescriptions"),
     merge: can(access, "patients.merge"),
     insurance: can(access, "insurance"),
+    /** The whole trail behind the Recent activity card: Settings → Activity log, filtered to this patient. */
+    activityLog: can(access, "settings.audit"),
   };
   const none = { rows: [] as Record<string, unknown>[] };
 

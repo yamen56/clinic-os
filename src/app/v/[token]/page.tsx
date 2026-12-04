@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { cache } from "react";
 import { CalendarX } from "lucide-react";
 import { withSystem } from "@/lib/db";
-import { rightsOf, rulesOf, visitFromToken } from "@/lib/patient-visit";
+import { rightsOf, rulesOf, visitOrExpired } from "@/lib/patient-visit";
 import { appUrl } from "@/lib/urls";
 import { en } from "@/lib/i18n/en";
 import { ar } from "@/lib/i18n/ar";
@@ -20,8 +20,9 @@ import { VisitManager } from "./visit-manager";
 
 const load = cache((token: string) =>
   withSystem(async (c) => {
-    const v = await visitFromToken(c, token);
+    const v = await visitOrExpired(c, token);
     if (!v) return null;
+    if (v === "expired") return "expired" as const;
     return { v, rules: await rulesOf(c, v), rights: rightsOf(v) };
   })
 );
@@ -30,7 +31,7 @@ export async function generateMetadata({ params }: { params: Promise<{ token: st
   const { token } = await params;
   const d = await load(token);
   const robots = { index: false, follow: false };
-  if (!d) return { title: "Clinicti", robots };
+  if (!d || d === "expired") return { title: "Clinicti", robots };
   const isAr = d.v.clinic.default_locale !== "en";
   const name = (isAr ? d.v.clinic.name_ar : null) || d.v.clinic.name;
   const title = isAr ? `موعدك — ${name}` : `Your appointment — ${name}`;
@@ -42,16 +43,18 @@ export default async function VisitPage({ params }: { params: Promise<{ token: s
   const { token } = await params;
   const d = await load(token);
 
-  if (!d) {
+  if (!d || d === "expired") {
     const locale = await getLocale();
     return (
       <main
         dir={locale === "en" ? "ltr" : "rtl"}
         className="theme-light flex min-h-dvh flex-col items-center justify-center gap-3 bg-paper p-6 text-center"
-        data-visit-missing
+        data-visit-missing={d === "expired" ? "expired" : "missing"}
       >
         <CalendarX className="h-10 w-10 text-ink-300" />
-        <p className="max-w-sm text-ink-500">{(locale === "en" ? en : ar).visit.notFound}</p>
+        <p className="max-w-sm text-ink-500">
+          {(locale === "en" ? en : ar).visit[d === "expired" ? "expired" : "notFound"]}
+        </p>
       </main>
     );
   }

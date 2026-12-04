@@ -316,7 +316,8 @@ export async function previewMessageAction(
       ),
       documentId: await one(`select id from documents where patient_id = $1 and clinic_id = $2 order by created_at desc limit 1`),
     });
-    return { text: renderMessage(String(input.template ?? "").slice(0, 4000), ctx) };
+    // What the patient would get: in HIPAA mode, without the clinical values.
+    return { text: renderMessage(String(input.template ?? "").slice(0, 4000), ctx, access.clinic.hipaaMode) };
   });
 }
 

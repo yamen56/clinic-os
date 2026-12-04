@@ -417,6 +417,30 @@ export function systemMessageDef(key: string): SystemMessageDef | undefined {
 export type Lang = "ar" | "en";
 
 /**
+ * HIPAA mode (0132): what a WhatsApp message never names.
+ *
+ * The clinic has no agreement with WhatsApp's owner, so in HIPAA mode a
+ * message says there is an appointment, a prescription or a next session,
+ * and when, but never what it is for. Staff tasks and notes, which stay
+ * inside the app, keep every word.
+ */
+export const WITHHELD_VARS: readonly string[] = [
+  "appointment.service",
+  "next_appointment.service",
+  "prescription.medicines",
+  "prescription.diagnosis",
+  "treatment.name",
+  "treatment.tooth",
+];
+
+/** The same values with the clinical ones emptied, so their lines drop out. */
+export function withholdVars(vars: Record<string, string>): Record<string, string> {
+  const out = { ...vars };
+  for (const k of WITHHELD_VARS) if (k in out) out[k] = "";
+  return out;
+}
+
+/**
  * Fills {{variables}} in, then drops the lines that were only ever variables.
  *
  * The second half is what makes an optional value safe to put in a template. A
@@ -451,10 +475,14 @@ export function renderSystemMessage(template: string, vars: Record<string, strin
       });
       // Only spaces, punctuation or emoji after the last value: the empty values ended the line.
       const trailing = !/[\p{L}\p{N}]/u.test(line.slice(lastEnd));
-      return tokens > 0 && filled === 0 && trailing ? null : out;
+      if (tokens > 0 && filled === 0 && trailing) return null;
+      // An empty value inside a sentence leaves "()" and a double space behind: "your tooth () still needs".
+      return filled < tokens ? out.replace(/\s*\(\s*\)/g, "").replace(/(\S) {2,}(?=\S)/g, "$1 ") : out;
     })
     .filter((line): line is string => line !== null)
     .join("\n")
+    // A dropped line between two paragraph breaks would leave a double gap.
+    .replace(/\n(?:[ \t]*\n){2,}/g, "\n\n")
     .trim();
 }
 
@@ -498,21 +526,27 @@ export async function systemMessageTemplate(
   clinicId: string,
   key: SystemMessageKey,
   lang: Lang
-): Promise<{ enabled: boolean; template: string }> {
+): Promise<{ enabled: boolean; template: string; redact: boolean }> {
   const def = systemMessageDef(key);
-  if (!def) return { enabled: false, template: "" };
+  if (!def) return { enabled: false, template: "", redact: false };
 
+  // The clinic row always comes back; the override only when the clinic has one.
   const r = await c.query(
-    `select enabled, body_ar, body_en from clinic_system_messages where clinic_id = $1 and key = $2`,
+    `select coalesce(cl.hipaa_mode, false) as hipaa_mode, m.enabled, m.body_ar, m.body_en
+       from clinics cl
+       left join clinic_system_messages m on m.clinic_id = cl.id and m.key = $2
+      where cl.id = $1`,
     [clinicId, key]
   );
   const row = r.rows[0];
-  if (row && def.canDisable && !row.enabled) return { enabled: false, template: "" };
+  const redact = !!row?.hipaa_mode;
+  if (row && def.canDisable && row.enabled === false) return { enabled: false, template: "", redact };
 
   const override = lang === "ar" ? row?.body_ar : row?.body_en;
   return {
     enabled: true,
     template: override && String(override).trim() ? String(override) : def[lang],
+    redact,
   };
 }
 
@@ -534,6 +568,6 @@ export async function systemMessage(
 ): Promise<{ enabled: boolean; body: string }> {
   const t = await systemMessageTemplate(c, args.clinicId, args.key, args.lang);
   return t.enabled
-    ? { enabled: true, body: renderSystemMessage(t.template, args.vars) }
+    ? { enabled: true, body: renderSystemMessage(t.template, t.redact ? withholdVars(args.vars) : args.vars) }
     : { enabled: false, body: "" };
 }

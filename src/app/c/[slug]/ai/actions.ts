@@ -31,6 +31,8 @@ export async function saveAiSettingsAction(
   const parsed = settingsSchema.safeParse(data);
   if (!parsed.success) return { error: "invalid" };
   const d = parsed.data;
+  // HIPAA mode (0132): patients' messages may not go to an AI the clinic has no agreement with.
+  if (d.enabled && access.clinic.hipaaMode) return { error: "hipaa" };
 
   await inClinic(access, async (c) => {
     await c.query(

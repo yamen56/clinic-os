@@ -17,6 +17,7 @@ import {
   Package,
   PenLine,
   ReceiptText,
+  ScrollText,
   ShieldCheck,
   Sparkles,
   Stethoscope,
@@ -60,6 +61,8 @@ export function settingsItems(
     { href: `${base}/support-visits`, label: t.supportVisits.tab, icon: LifeBuoy, group: "clinic", show: caps["settings.support_visits"] },
     // HIPAA mode and the sign-in rules that come with it (migration 0132).
     { href: `${base}/security`, label: t.security.tab, icon: LockKeyhole, group: "clinic", show: caps["settings.security"] },
+    // The audit log as an owner reads it: sign-ins, files opened, changes, exports, support visits.
+    { href: `${base}/activity`, label: t.activityLog.tab, icon: ScrollText, group: "clinic", show: caps["settings.audit"] },
     { href: `${base}/staff`, label: t.settings.staff, icon: Users, group: "team", show: caps["settings.staff"] },
     { href: `${base}/services`, label: t.settings.services, icon: Stethoscope, group: "services", show: caps["settings.services"] },
     { href: `${base}/prices`, label: t.settings.treatmentPrices, icon: Tooth, group: "services", show: has.dental && caps["settings.services"] },

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { apiClinic, inClinic } from "@/lib/clinic-api";
 import { audit } from "@/lib/audit";
+import { alertOwners } from "@/lib/security-alerts";
 import { renderUrlToPdf } from "@/lib/pdf";
 import { printKeyFor } from "@/lib/print-token";
 import { appUrl } from "@/lib/urls";
@@ -10,7 +11,8 @@ import { buildPatientWorkbook, MAX_SHEET_RECORDS } from "@/lib/patient-sheet";
 import { dictForClinic } from "@/lib/i18n";
 import { patientFilterSql, type PatientFilters } from "@/lib/patients";
 import { canSeeOwes } from "@/lib/invoice-scope";
-import { can, hasRecentAuth } from "@/lib/auth";
+import type { PoolClient } from "pg";
+import { can, hasRecentAuth, type ClinicAccess } from "@/lib/auth";
 import { toCsv } from "@/lib/exports/csv";
 import type { ExportSheet } from "@/lib/exports/table";
 
@@ -54,6 +56,16 @@ const NO_CACHE = "no-store, private";
  * carry. The spreadsheet's limit is an order of magnitude higher because nothing
  * in its path goes near a browser; see MAX_SHEET_RECORDS.
  */
+/** HIPAA mode: the other owners hear of it at once (lib/security-alerts). */
+function tellOwners(c: PoolClient, access: ClinicAccess, count: number) {
+  return alertOwners(
+    c,
+    access.clinicId,
+    { kind: "export_all", who: access.session.impersonatedBy ? "Clinicti support" : access.session.user.fullName, count },
+    { except: access.session.user.id }
+  );
+}
+
 export async function GET(req: Request, ctx: { params: Promise<{ slug: string }> }) {
   const { slug } = await ctx.params;
   const g = await apiClinic(slug, "patients");
@@ -152,8 +164,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ slug: string }>
       return NextResponse.json({ error: "render_failed" }, { status: 502 });
     }
 
-    await inClinic(access, (c) =>
-      audit(c, {
+    await inClinic(access, async (c) => {
+      await audit(c, {
         clinicId: access.clinicId,
         userId: access.session.user.id,
         impersonatedBy: access.session.impersonatedBy,
@@ -161,8 +173,9 @@ export async function GET(req: Request, ctx: { params: Promise<{ slug: string }>
         entity: "clinic",
         entityId: access.clinicId,
         detail: { count: total, bytes: buf.length, filters: { ...filters, owes }, format: wantsCsv ? "csv" : "xlsx" },
-      })
-    );
+      });
+      await tellOwners(c, access, total);
+    });
 
     return new NextResponse(new Uint8Array(buf), {
       headers: fileResponseHeaders({
@@ -193,8 +206,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ slug: string }>
   /* Audited with the count and the filter. This is the whole patient database
      leaving the building; "who, when, and how much" is the least the record
      of it should say. */
-  await inClinic(access, (c) =>
-    audit(c, {
+  await inClinic(access, async (c) => {
+    await audit(c, {
       clinicId: access.clinicId,
       userId: access.session.user.id,
       impersonatedBy: access.session.impersonatedBy,
@@ -202,8 +215,9 @@ export async function GET(req: Request, ctx: { params: Promise<{ slug: string }>
       entity: "clinic",
       entityId: access.clinicId,
       detail: { count: total, bytes: pdf.length, filters, format: "pdf" },
-    })
-  );
+    });
+    await tellOwners(c, access, total);
+  });
 
   return new NextResponse(new Uint8Array(pdf), {
     headers: fileResponseHeaders({

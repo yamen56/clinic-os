@@ -50,7 +50,8 @@ async function shouldRespond(
               aa.custom_hours, aa.escalation_notes, aa.max_daily_messages, aa.model, aa.greeting,
               cl.name, cl.name_ar, cl.timezone, cl.address, cl.address_ar, cl.google_maps_url,
               cl.phone_e164, cl.working_hours, cl.subscription_status,
-              cl.deleted_at, coalesce((cl.features->>'ai')::boolean, true) as ai_licensed
+              cl.deleted_at, coalesce((cl.features->>'ai')::boolean, true) as ai_licensed,
+              coalesce(cl.hipaa_mode, false) as hipaa_mode
        from ai_agents aa join clinics cl on cl.id = aa.clinic_id
        where aa.clinic_id = $1`,
       [conv.clinic_id]
@@ -69,6 +70,8 @@ async function shouldRespond(
     precisely backwards: the screen is the cheap half.
   */
   if (!row.ai_licensed) return { ok: false, reason: "not_licensed" };
+  // HIPAA mode (0132): switched off when the mode came on; this holds if anything switched it back.
+  if (row.hipaa_mode) return { ok: false, reason: "hipaa_mode" };
   if (row.deleted_at) return { ok: false, reason: "clinic_deleted" };
   if (row.subscription_status === "suspended") return { ok: false, reason: "suspended" };
   if (!conv.ai_enabled) return { ok: false, reason: "thread_off" };

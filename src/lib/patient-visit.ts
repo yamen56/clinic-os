@@ -73,6 +73,8 @@ export type VisitRow = {
     white_label: boolean;
     wa_connected: boolean;
     suspended: boolean;
+    /** HIPAA mode (0132): the link stops working a month after the visit. */
+    hipaa_mode: boolean;
   };
 };
 
@@ -108,6 +110,7 @@ async function loadRow(c: PoolClient, appointmentId: string, lock = false): Prom
                 'working_hours', cl.working_hours, 'blocked_dates', cl.blocked_dates,
                 'patient_changes', ${patientChangesSql()}, 'white_label', ${whiteLabelSql()}, 'patient_changes_cutoff_hours', cl.patient_changes_cutoff_hours,
                 'wa_connected', coalesce(ws.status = 'connected', false),
+                'hipaa_mode', coalesce(cl.hipaa_mode, false),
                 'suspended', cl.subscription_status = 'suspended' or cl.deleted_at is not null
               ) as clinic
          from appointments a
@@ -124,14 +127,35 @@ async function loadRow(c: PoolClient, appointmentId: string, lock = false): Prom
   return (r as VisitRow) ?? null;
 }
 
-/** The appointment a link names, once the link is proven to be its own. */
-export async function visitFromToken(c: PoolClient, token: string, lock = false): Promise<VisitRow | null> {
+/** HIPAA mode (0132): how long after the visit its link keeps working. */
+export const HIPAA_VISIT_LINK_DAYS = 30;
+
+/**
+ * A HIPAA-mode clinic's link, a month after the visit. It names the patient,
+ * the doctor and the service, and a forwarded or old WhatsApp chat should not
+ * keep showing them for good.
+ */
+export function visitLinkExpired(v: Pick<VisitRow, "ends_at" | "clinic">, now = Date.now()): boolean {
+  return !!v.clinic.hipaa_mode && now - new Date(v.ends_at).getTime() > HIPAA_VISIT_LINK_DAYS * 86_400_000;
+}
+
+/**
+ * The appointment a link names, once the link is proven to be its own, or
+ * "expired" when it is but has run out. Only the page tells the two apart.
+ */
+export async function visitOrExpired(c: PoolClient, token: string, lock = false): Promise<VisitRow | "expired" | null> {
   const id = visitTokenAppointment(token);
   if (!id) return null;
   const row = await loadRow(c, id, lock);
   if (!row || row.clinic.suspended) return null;
   if (!verifyVisitToken(token, row.id, row.patient_id)) return null;
-  return row;
+  return visitLinkExpired(row) ? "expired" : row;
+}
+
+/** The appointment a link names, once the link is proven to be its own and still current. */
+export async function visitFromToken(c: PoolClient, token: string, lock = false): Promise<VisitRow | null> {
+  const v = await visitOrExpired(c, token, lock);
+  return v === "expired" ? null : v;
 }
 
 export function rightsOf(v: VisitRow, now = Date.now()): VisitRights {

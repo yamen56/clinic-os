@@ -17,12 +17,15 @@ export function SetPasswordForm({
   heading,
   sub,
   submitLabel,
+  minLength = 8,
 }: {
   token: string;
   action: (prev: SetPasswordState, form: FormData) => Promise<SetPasswordState>;
   heading: string;
   sub: string;
   submitLabel: string;
+  /** 12 for anyone at a HIPAA-mode clinic (lib/invites HIPAA_PASSWORD_MIN). */
+  minLength?: number;
 }) {
   const { t } = useI18n();
   const [state, formAction, pending] = useActionState(action, null);
@@ -51,7 +54,7 @@ export function SetPasswordForm({
           type="password"
           dir="ltr"
           autoComplete="new-password"
-          minLength={8}
+          minLength={minLength}
           required
           autoFocus
         />
@@ -62,12 +65,12 @@ export function SetPasswordForm({
           type="password"
           dir="ltr"
           autoComplete="new-password"
-          minLength={8}
+          minLength={minLength}
           required
         />
       </Field>
 
-      <p className="-mt-1 text-xs text-ink-500">{t.auth.passwordHint}</p>
+      <p className="-mt-1 text-xs text-ink-500">{minLength > 8 ? t.auth.passwordHint12 : t.auth.passwordHint}</p>
 
       {state?.error && (
         <p className="rounded-ctl bg-danger-soft px-3 py-2 text-sm text-danger">

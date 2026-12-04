@@ -4,7 +4,7 @@ import { isUuid } from "@/lib/uuid";
 import { apiClinic, inClinic } from "@/lib/clinic-api";
 import { audit } from "@/lib/audit";
 import { openFile, deleteFiles } from "@/lib/storage";
-import { fileResponseHeaders } from "@/lib/download";
+import { fileResponseHeaders, phiCache } from "@/lib/download";
 import { fileInboxItem, storedPaths, type DicomRecord } from "@/lib/imaging/ingest";
 
 type Params = { params: Promise<{ slug: string; itemId: string }> };
@@ -33,6 +33,7 @@ export async function GET(req: Request, ctx: Params) {
       fileName: row.file_name,
       size: f.size,
       wantsDownload: new URL(req.url).searchParams.has("download"),
+      cacheControl: phiCache(g.access, "private, max-age=3600"),
     }),
   });
 }

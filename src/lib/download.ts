@@ -47,6 +47,18 @@ function baseType(raw: string | null | undefined): string {
 }
 
 /**
+ * The cache rule for a patient's file, PDF or recording.
+ *
+ * HIPAA mode (0132): no copy is left in the browser's cache, so a shared
+ * front-desk computer keeps nothing after sign-out. Other clinics keep the
+ * usual caching, which is what lets a gallery of X-rays scroll without
+ * fetching each one again.
+ */
+export function phiCache(access: { clinic: { hipaaMode: boolean } }, normal: string): string {
+  return access.clinic.hipaaMode ? "private, no-store" : normal;
+}
+
+/**
  * Headers for handing back a stored file.
  *
  * `wantsDownload` only ever makes the response *more* conservative: a type that

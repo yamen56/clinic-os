@@ -19,6 +19,7 @@ import {
 import { availableGroups, renderMessage, sampleContext, unavailableVariables } from "@/lib/automation/variables";
 import { fill, type Lookups } from "../flow-meta";
 import { previewMessageAction } from "../actions";
+import { useClinicSecurity } from "@/lib/clinic-security";
 
 /* -------------------------------------------------------------------------
    Small controls
@@ -268,6 +269,7 @@ export function MessageComposer({
   rows?: number;
 }) {
   const { t, locale } = useI18n();
+  const { hipaaMode } = useClinicSecurity();
   const f = t.automations.flow;
   const ref = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -314,7 +316,8 @@ export function MessageComposer({
       setReal(r.text ?? null);
     });
 
-  const preview = patient && real !== null ? real : renderMessage(value, sampleContext(locale === "ar" ? "ar" : "en"));
+  // HIPAA mode: the sample shows the message as a patient gets it, without the clinical values.
+  const preview = patient && real !== null ? real : renderMessage(value, sampleContext(locale === "ar" ? "ar" : "en"), hipaaMode);
 
   return (
     <div className="grid gap-3">

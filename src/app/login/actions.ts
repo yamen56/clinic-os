@@ -16,8 +16,31 @@ import { LOCALE_COOKIE } from "@/lib/i18n";
 import { landingPathIn, resolveCapabilities, type MemberRole } from "@/lib/permissions";
 import { maskByFeatures, resolveFeatures } from "@/lib/features";
 import { startSignedInSession, throughSecondStep } from "@/lib/sign-in";
+import { alertOwners } from "@/lib/security-alerts";
 
 export type LoginState = { error?: string; to?: string };
+
+/**
+ * An account whose door just shut after wrong passwords: the owners of every
+ * HIPAA-mode clinic the person works at are told, once per lockout. Not
+ * exported, so it is not a server action.
+ */
+async function alertLockout(userId: string): Promise<void> {
+  await withSystem(async (c) => {
+    const at = await c.query<{ clinic_id: string; full_name: string }>(
+      `select cm.clinic_id, u.full_name
+         from clinic_members cm
+         join clinics cl on cl.id = cm.clinic_id
+         join users u on u.id = cm.user_id
+        where cm.user_id = $1 and cm.active and cl.hipaa_mode and cl.deleted_at is null`,
+      [userId]
+    );
+    const window = Math.floor(Date.now() / (15 * 60_000));
+    for (const r of at.rows) {
+      await alertOwners(c, r.clinic_id, { kind: "lockout", who: r.full_name }, { dedupeKey: `lockout:${userId}:${window}` });
+    }
+  }).catch((e) => console.error("[security-alert lockout]", (e as Error).message));
+}
 
 /**
  * Signing in resolves its own destination and hands it back to the browser
@@ -71,8 +94,10 @@ export async function loginAction(
   });
 
   if (!user || !verifyPassword(password, user.password_hash)) {
-    await recordFailure("login", ip, email);
+    const { locked } = await recordFailure("login", ip, email);
     if (user) await auditSignIn("auth.login.failed", user.id, { via: "password" });
+    // HIPAA mode: the owners of each clinic this person works at hear of the lockout (lib/security-alerts).
+    if (user && locked) await alertLockout(user.id);
     // Still "credentials", never "no such account": the throttle must not become
     // the enumeration oracle the generic message exists to prevent.
     return { error: "credentials" };

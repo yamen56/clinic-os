@@ -3,7 +3,7 @@ import { isUuid } from "@/lib/uuid";
 import { apiClinic, inClinic } from "@/lib/clinic-api";
 import { auditView } from "@/lib/audit";
 import { openFile } from "@/lib/storage";
-import { fileResponseHeaders } from "@/lib/download";
+import { fileResponseHeaders, phiCache } from "@/lib/download";
 
 /**
  * Plays back a voice note.
@@ -53,6 +53,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ slug: string; n
       fileName: `voice-note.${(meta.audio_mime ?? "audio/webm").split("/")[1]?.split(";")[0] ?? "webm"}`,
       size: f.size,
       wantsDownload: new URL(req.url).searchParams.has("download"),
+      cacheControl: phiCache(g.access, "private, max-age=3600"),
     }),
   });
 }

@@ -19,6 +19,7 @@ import { postRecurringExpenses } from "./expenses";
 import { unbookedTreatments } from "./treatments";
 import { enquiriesNotBooked, treatmentSessionsDue } from "./coordinator";
 import { stockAlerts } from "./stock-alerts";
+import { bulkReadWatch } from "./bulk-reads";
 
 /**
  * Threads that arrived addressed by identity rather than number, every ten
@@ -675,6 +676,7 @@ export function startScheduler() {
       // Registering it here is the ship step: a job written and never added to
       // this array went unnoticed for five weeks once already.
       postRecurringExpenses,
+      bulkReadWatch,
     ]) {
       try {
         await fn();

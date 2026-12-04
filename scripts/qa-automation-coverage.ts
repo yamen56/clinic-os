@@ -106,9 +106,9 @@ async function main() {
     JSON.stringify(renderSystemMessage("a\ntotal: {{n}}", { n: "" }))
   );
   check(
-    // …but a sentence that goes on after an empty value is kept.
+    // …but a sentence that goes on after an empty value is kept, without the "()" it left behind (2026-12-04).
     "text that goes on after an empty value is kept",
-    renderSystemMessage("your tooth ({{t}}) needs a crown", { t: "" }) === "your tooth () needs a crown",
+    renderSystemMessage("your tooth ({{t}}) needs a crown", { t: "" }) === "your tooth needs a crown",
     renderSystemMessage("your tooth ({{t}}) needs a crown", { t: "" })
   );
 

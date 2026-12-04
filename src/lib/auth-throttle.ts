@@ -70,13 +70,26 @@ export async function isThrottled(scope: AuthScope, ip: string, email: string): 
   });
 }
 
-/** Records one failure against both keys. */
-export async function recordFailure(scope: AuthScope, ip: string, email: string): Promise<void> {
+/**
+ * Records one failure against both keys. `locked` is true for exactly the
+ * failure that shut the account's door: the one that brought it to its limit,
+ * not the ones after it, so whoever is told hears it once.
+ */
+export async function recordFailure(scope: AuthScope, ip: string, email: string): Promise<{ locked: boolean }> {
   const k = keysFor(ip, email);
-  await withSystem(async (c) => {
+  const lim = LIMITS[scope];
+  return withSystem(async (c) => {
     await c.query(
       `insert into auth_attempts (scope, key) values ($1, $2), ($1, $3)`,
       [scope, k.ip, k.email]
+    );
+    const n = Number(
+      (
+        await c.query(
+          `select count(*) as n from auth_attempts where scope = $1 and key = $2 and created_at > now() - $3::interval`,
+          [scope, k.email, lim.email[1]]
+        )
+      ).rows[0].n
     );
     /*
       Pruned here rather than on a schedule: this runs only on failure, which is
@@ -84,6 +97,7 @@ export async function recordFailure(scope: AuthScope, ip: string, email: string)
       starts refusing before the row count can run away.
     */
     await c.query(`delete from auth_attempts where created_at < now() - interval '1 day'`);
+    return { locked: n === lim.email[0] };
   });
 }
 

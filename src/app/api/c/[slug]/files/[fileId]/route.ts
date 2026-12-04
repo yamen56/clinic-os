@@ -3,7 +3,7 @@ import { isUuid } from "@/lib/uuid";
 import { apiClinic, inClinic } from "@/lib/clinic-api";
 import { openFile } from "@/lib/storage";
 import sharp from "sharp";
-import { fileResponseHeaders } from "@/lib/download";
+import { fileResponseHeaders, phiCache } from "@/lib/download";
 import { auditView } from "@/lib/audit";
 import { can } from "@/lib/auth";
 
@@ -57,7 +57,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ slug: string; f
     try {
       const thumb = await sharp(f.data).rotate().resize({ width: 360, height: 360, fit: "inside", withoutEnlargement: true }).flatten({ background: "#0b0d12" }).jpeg({ quality: 80 }).toBuffer();
       return new NextResponse(new Uint8Array(thumb), {
-        headers: { "Content-Type": "image/jpeg", "Content-Length": String(thumb.length), "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff" },
+        headers: { "Content-Type": "image/jpeg", "Content-Length": String(thumb.length), "Cache-Control": phiCache(g.access, "private, max-age=86400"), "X-Content-Type-Options": "nosniff" },
       });
     } catch {
       // Not a picture sharp can read: the file itself, as before.
@@ -72,6 +72,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ slug: string; f
       fileName: meta.file_name,
       size: f.size,
       wantsDownload: new URL(req.url).searchParams.has("download"),
+      cacheControl: phiCache(g.access, "private, max-age=3600"),
     }),
   });
 }

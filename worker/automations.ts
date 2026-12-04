@@ -233,7 +233,7 @@ export async function startRun(
 type Env = {
   c: PoolClient;
   run: RunRow;
-  clinic: { timezone: string; features: unknown };
+  clinic: { timezone: string; features: unknown; hipaa_mode: boolean };
   steps: Step[];
   tmpl: () => Promise<TemplateContext>;
   /** Forget the variables read so far: the run is about a different appointment now. */
@@ -358,7 +358,7 @@ export async function advanceRun(runId: string): Promise<void> {
 
     const clinic = (
       await c.query(
-        `select timezone, features from clinics where id = $1`,
+        `select timezone, features, coalesce(hipaa_mode, false) as hipaa_mode from clinics where id = $1`,
         [run.clinic_id]
       )
     ).rows[0];
@@ -1182,7 +1182,8 @@ async function conversationOf(env: Env): Promise<string | null> {
 
 async function sendWhatsapp(env: Env, cfg: Record<string, unknown>): Promise<StepResult> {
   const { c, run, clinic } = env;
-  const body = renderMessage(String(cfg.message ?? ""), await env.tmpl());
+  // HIPAA mode: the patient's WhatsApp is told when, never what for (WITHHELD_VARS).
+  const body = renderMessage(String(cfg.message ?? ""), await env.tmpl(), clinic.hipaa_mode);
   const media = (cfg.media ?? null) as { path: string; kind: "image" | "document"; name: string; mime: string } | null;
   if (!body.trim() && !media) return next("skipped", { reason: "empty" });
 

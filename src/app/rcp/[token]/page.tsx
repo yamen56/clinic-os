@@ -4,6 +4,8 @@ import { withSystem } from "@/lib/db";
 import { fmtDate, fmtDateOnly, fmtMoney } from "@/lib/dates";
 import { PoweredBy, PrivacyLink } from "@/components/powered-by";
 import { whiteLabelSql } from "@/lib/white-label";
+import { RECEIPT_LINK_EXPIRED_SQL, invoicePrintKeyValid } from "@/lib/invoice-link";
+import { LinkExpired } from "@/components/link-expired";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -33,7 +35,8 @@ async function loadReceipt(token: string) {
                 cl.name, cl.name_ar, cl.slug, cl.logo_path, cl.brand_color, ${whiteLabelSql()} as white_label,
                 cl.address, cl.address_ar, cl.phone_e164 as clinic_phone,
                 cl.default_locale, cl.timezone, cl.invoice_footer,
-                es.tax_number as seller_tax_number
+                es.tax_number as seller_tax_number,
+                ${RECEIPT_LINK_EXPIRED_SQL} as link_expired
            from invoices i
            join patients p on p.id = i.patient_id
            join clinics cl on cl.id = i.clinic_id
@@ -59,12 +62,16 @@ export default async function PublicReceiptPage({
   searchParams,
 }: {
   params: Promise<{ token: string }>;
-  searchParams: Promise<{ print?: string }>;
+  searchParams: Promise<{ print?: string; exp?: string; sig?: string }>;
 }) {
   const { token } = await params;
-  const { print } = await searchParams;
+  const { print, exp, sig } = await searchParams;
   const data = await loadReceipt(token);
   if (!data) notFound();
+  // HIPAA mode: a receipt's link runs out; the clinic's own PDF render carries a key.
+  if (data.inv.link_expired && !invoicePrintKeyValid("rcp", token, exp, sig)) {
+    return <LinkExpired locale={data.inv.default_locale === "en" ? "en" : "ar"} />;
+  }
   const { inv, payments } = data;
 
   const isAr = inv.default_locale !== "en";

@@ -20,6 +20,7 @@
 */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useClinicSecurity } from "@/lib/clinic-security";
 
 type ResultEvent = { resultIndex: number; results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> };
 type Recognition = {
@@ -48,6 +49,7 @@ export function useDictation(opts: {
   /** The microphone was refused, or the recognition failed for good. */
   onError?: (reason: "denied" | "failed") => void;
 }) {
+  const { hipaaMode } = useClinicSecurity();
   const [supported, setSupported] = useState(false);
   const [listening, setListening] = useState(false);
   /** What is being heard right now, before the phrase is finished. */
@@ -58,7 +60,11 @@ export function useDictation(opts: {
   cfg.current = opts;
 
   // Known only in the browser: said after mount, so the server's page and the first paint agree.
-  useEffect(() => setSupported(!!recognitionCtor()), []);
+  /*
+    HIPAA mode (0132): not offered. The browser sends the audio to Google or
+    Apple to work out the words, and the clinic has no agreement with either.
+  */
+  useEffect(() => setSupported(!hipaaMode && !!recognitionCtor()), [hipaaMode]);
 
   const stop = useCallback(() => {
     wanted.current = false;

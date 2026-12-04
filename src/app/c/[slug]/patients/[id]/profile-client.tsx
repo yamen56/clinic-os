@@ -432,6 +432,8 @@ export function PatientProfile(props: {
      * Without it the page is handed no insurers, which hides all three.
      */
     insurance: boolean;
+    /** "See all" on Recent activity, to the Activity log filtered to this patient (settings.audit). */
+    activityLog: boolean;
   };
   prescriptions: PrescriptionRow[];
   /** Sick leaves, reports and referrals (0123), newest first. */
@@ -1343,9 +1345,20 @@ export function PatientProfile(props: {
                 canPay={caps.invoices}
               />
               <Card className="p-4 @max-4xl:order-8 sm:p-5">
-                <h3 className="mb-2.5 text-[0.9375rem] font-semibold text-ink-900">
-                  {t.patients.overview.recentActivity}
-                </h3>
+                <div className="mb-2.5 flex items-baseline justify-between gap-3">
+                  <h3 className="text-[0.9375rem] font-semibold text-ink-900">
+                    {t.patients.overview.recentActivity}
+                  </h3>
+                  {caps.activityLog && (
+                    <Link
+                      href={`/c/${slug}/settings/activity?patient=${p.id}`}
+                      className="shrink-0 text-[0.8125rem] font-medium text-brand-700 underline-offset-2 hover:underline"
+                      data-activity-see-all
+                    >
+                      {t.activityLog.seeAll}
+                    </Link>
+                  )}
+                </div>
                 {props.activity.length === 0 ? (
                   <p className="text-sm text-ink-400">{t.patients.overview.noActivity}</p>
                 ) : (

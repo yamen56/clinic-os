@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { isUuid } from "@/lib/uuid";
 import { apiClinic, inClinic } from "@/lib/clinic-api";
 import { openFile } from "@/lib/storage";
-import { fileResponseHeaders } from "@/lib/download";
+import { fileResponseHeaders, phiCache } from "@/lib/download";
 import { renderPrescriptionPdf } from "@/lib/prescription-pdf";
 import { rxNumber } from "@/lib/prescriptions";
 import { auditView } from "@/lib/audit";
@@ -69,6 +69,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ slug: string; i
       fileName: `${rxNumber(rx.number)}.pdf`,
       size: f.size,
       wantsDownload: new URL(req.url).searchParams.has("download"),
+      cacheControl: phiCache(g.access, "private, max-age=3600"),
     }),
   });
 }

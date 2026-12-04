@@ -27,6 +27,7 @@ import { isReady, loadEinvoiceSettings } from "@/lib/einvoice/settings";
 import { renderUrlToPdf } from "@/lib/pdf";
 import { loadBilled } from "@/lib/charts/dental/billing-server";
 import { saveFile } from "@/lib/storage";
+import { invoicePrintUrl } from "@/lib/invoice-link";
 import { z } from "zod";
 
 const createSchema = z.object({
@@ -311,7 +312,7 @@ export async function sendInvoiceAction(slug: string, invoiceId: string): Promis
   let pdfPath = pre.pdf_path as string | null;
   try {
     const base = process.env.APP_URL || "http://localhost:3000";
-    const pdf = await renderUrlToPdf(`${base}/inv/${pre.public_token}?print=1`);
+    const pdf = await renderUrlToPdf(invoicePrintUrl(base, "inv", pre.public_token));
     const saved = await saveFile(access.clinicId, "invoices", `${pre.number}.pdf`, pdf);
     pdfPath = saved.storagePath;
   } catch (e) {
@@ -732,7 +733,7 @@ export async function sendReceiptAction(
   let pdfPath: string | null = null;
   try {
     const base = process.env.APP_URL || "http://localhost:3000";
-    const pdf = await renderUrlToPdf(`${base}/rcp/${pre.token}?print=1`);
+    const pdf = await renderUrlToPdf(invoicePrintUrl(base, "rcp", pre.token));
     const saved = await saveFile(access.clinicId, "receipts", `${pre.number}.pdf`, pdf);
     pdfPath = saved.storagePath;
   } catch (e) {

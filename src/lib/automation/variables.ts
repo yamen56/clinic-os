@@ -1,4 +1,4 @@
-import { renderSystemMessage } from "../system-messages";
+import { renderSystemMessage, withholdVars } from "../system-messages";
 import type { Ctx } from "./catalog";
 
 /**
@@ -75,8 +75,10 @@ function flatten(ctx: TemplateContext): Record<string, string> {
  * back empty — the same rule as the platform's own messages, so a clinic with
  * no map link does not send a line reading "📍 ".
  */
-export function renderMessage(template: string, ctx: TemplateContext): string {
-  return renderSystemMessage(template, flatten(ctx));
+/** `withhold`: a HIPAA-mode clinic's message to a patient, without the clinical values (see WITHHELD_VARS). */
+export function renderMessage(template: string, ctx: TemplateContext, withhold = false): string {
+  const vars = flatten(ctx);
+  return renderSystemMessage(template, withhold ? withholdVars(vars) : vars);
 }
 
 /** What the preview shows before a real patient is picked. */

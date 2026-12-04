@@ -2,7 +2,7 @@ import { DateTime } from "luxon";
 import { withSystem } from "./db";
 import { appUrl } from "../src/lib/urls";
 import { notifyClinicStaff } from "../src/lib/notify";
-import { systemMessageTemplate, renderSystemMessage } from "../src/lib/system-messages";
+import { systemMessageTemplate, renderSystemMessage, withholdVars } from "../src/lib/system-messages";
 
 /**
  * Turning a cancelled appointment back into a booked one.
@@ -141,12 +141,14 @@ export async function offerFreedSlot(slot: FreedSlot): Promise<number> {
 
     for (const cand of candidates.rows) {
       const first = String(cand.full_name ?? "").trim().split(/\s+/)[0] || "";
-      const body = renderSystemMessage(offer.template, {
+      const vars = {
         "patient.first_name": first,
         "clinic.name": clinicName,
         "appointment.when": when,
         link: url,
-      });
+      };
+      // Nothing clinical is offered today; HIPAA mode keeps it that way if a value is ever added.
+      const body = renderSystemMessage(offer.template, offer.redact ? withholdVars(vars) : vars);
 
       /*
         Straight into `messages` as queued, exactly as an automation does, so the

@@ -8,7 +8,8 @@ import { ConfirmDialog } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
-import { renderSystemMessage } from "@/lib/system-messages";
+import { renderSystemMessage, withholdVars } from "@/lib/system-messages";
+import { useClinicSecurity } from "@/lib/clinic-security";
 import { fmtDate } from "@/lib/dates";
 import {
   RX_CHIPS,
@@ -198,6 +199,7 @@ export function PrescriptionComposer({
   onSaved: (row: PrescriptionRow, warning: string | undefined, sent: boolean) => void;
 }) {
   const { t, locale: uiLocale } = useI18n();
+  const { hipaaMode } = useClinicSecurity();
   const T = t.prescriptions;
   const { toast } = useToast();
 
@@ -357,7 +359,7 @@ export function PrescriptionComposer({
   const clean = useMemo(() => cleanItems(items), [items]);
   const caption = useMemo(() => {
     if (!data) return "";
-    return renderSystemMessage(data.captions[locale], {
+    const vars = {
       "patient.first_name": firstName(patient.full_name),
       "patient.name": patient.full_name,
       "clinic.name": locale === "ar" ? data.clinic.nameAr || data.clinic.name : data.clinic.name,
@@ -365,8 +367,10 @@ export function PrescriptionComposer({
       "prescription.date": fmtDate(new Date(), tz, locale),
       "prescription.medicines": formatMedicineLines(clean),
       "prescription.diagnosis": diagnosis.trim(),
-    });
-  }, [data, locale, patient.full_name, doctor, tz, clean, diagnosis]);
+    };
+    // HIPAA mode: the caption as the patient gets it, without the medicines.
+    return renderSystemMessage(data.captions[locale], hipaaMode ? withholdVars(vars) : vars);
+  }, [data, locale, patient.full_name, doctor, tz, clean, diagnosis, hipaaMode]);
 
   /*
     Each medicine against the patient's allergies. A match does not stop the

@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { hashPassword, verifyPassword } from "@/lib/auth";
 import { startSignedInSession } from "@/lib/sign-in";
-import { consumeAuthToken, wasJustConsumed } from "@/lib/invites";
+import { PASSWORD_MIN, consumeAuthToken, readAuthToken, wasJustConsumed } from "@/lib/invites";
 import { withSystem } from "@/lib/db";
 import { sendEmail, renderEmail } from "@/lib/email";
 import { appUrl } from "@/lib/urls";
@@ -24,7 +24,9 @@ export async function acceptInviteAction(
   const password = String(form.get("password") ?? "");
   const confirm = String(form.get("confirm") ?? "");
 
-  if (password.length < 8) return { error: "tooShort" };
+  // Twelve for anyone at a HIPAA-mode clinic (0132). A spent token reads as nothing, and its replay is checked below.
+  const min = (await readAuthToken(token, "invite"))?.minPassword ?? PASSWORD_MIN;
+  if (password.length < min) return { error: min > PASSWORD_MIN ? "tooShort12" : "tooShort" };
   if (password !== confirm) return { error: "mismatch" };
 
   const r = await consumeAuthToken(token, "invite", hashPassword(password));
