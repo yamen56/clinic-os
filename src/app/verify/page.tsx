@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { getSession, safeNextPath } from "@/lib/auth";
 import { getDict } from "@/lib/i18n";
-import { maskEmail } from "@/lib/mfa";
+import { maskEmail, secondStepNeeded } from "@/lib/mfa";
 import { BrandMark } from "@/components/brand-mark";
 import { SignOutForm } from "@/components/sign-out-form";
 import { VerifyForm } from "./verify-form";
@@ -27,6 +27,12 @@ export default async function VerifyPage({
   const s = await getSession();
   if (!s) redirect(`/login?next=${encodeURIComponent(next)}`);
   if (s.mfaAt) redirect(next);
+  /*
+    A session that never owed the code goes straight on. Someone signed out on
+    this page signs back in with next=/verify, and staff at an ordinary clinic
+    must never be asked for a code they do not need.
+  */
+  if (!(await secondStepNeeded(s.user.id, s.user.isSuperAdmin))) redirect(next);
   const t = await getDict();
   return (
     <main className="surface-night flex min-h-dvh flex-col items-center justify-center gap-8 p-6">

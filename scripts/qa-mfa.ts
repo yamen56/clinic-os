@@ -253,6 +253,10 @@ async function main() {
     console.log("\n[nobody at an ordinary clinic is asked]");
     const ps = await signIn(browser, email("staff"), password);
     check("a staff member of an ordinary clinic goes straight in", new URL(ps.url()).pathname !== "/verify", new URL(ps.url()).pathname);
+    check(
+      "and /verify passes them straight on",
+      (await land(ps, `/verify?next=${encodeURIComponent(`/c/${nSlug}`)}`, (p) => p !== "/verify")) !== "/verify"
+    );
     await land(ps, `/c/${nSlug}/settings/security`, (p) => !p.endsWith("/settings/security"));
     await ps.waitForLoadState("networkidle").catch(() => {});
     check("and without the capability, the switch is not shown", (await ps.locator("[data-hipaa-control]").count()) === 0);
