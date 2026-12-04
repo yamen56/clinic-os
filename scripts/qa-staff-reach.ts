@@ -16,6 +16,7 @@
 import { chromium, type Browser, type Page } from "playwright";
 import { Client } from "pg";
 import bcrypt from "bcryptjs";
+import type { Capability } from "../src/lib/permissions";
 
 try {
   process.loadEnvFile?.();
@@ -76,7 +77,7 @@ async function main() {
   const licensed = maskByFeatures(all, resolveFeatures({}));
   const managerCaps = P.capabilitiesFor(["dashboard", "calendar", "patients", "documents", "settings", "settings.staff"]);
   const manager = { isOwner: false, full: false, caps: maskByFeatures(managerCaps, resolveFeatures({})) };
-  const want = (list: P.Capability[], level: "full" | "custom" = "custom") => ({ level, caps: P.capabilitiesFor(list) });
+  const want = (list: Capability[], level: "full" | "custom" = "custom") => ({ level, caps: P.capabilitiesFor(list) });
 
   console.log("\n[who may give what]");
   check(P.fitGrant(manager, want([], "full"), null, licensed) === null, "a delegated manager cannot give full access");
@@ -168,7 +169,7 @@ async function main() {
       )
     ).rows[0].id as string;
   };
-  const custom = (list: P.Capability[]) => P.toAccessSetting("custom", P.capabilitiesFor(list));
+  const custom = (list: Capability[]) => P.toAccessSetting("custom", P.capabilitiesFor(list));
   await member("owner", "QA Owner", "doctor", { level: "full" }, true);
   await member("manager", "QA Manager", "other", custom(["dashboard", "calendar", "patients", "documents", "settings", "settings.staff"]));
   const senior = await member("senior", "QA Senior", "other", { level: "full" });
