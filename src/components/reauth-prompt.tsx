@@ -41,13 +41,47 @@ export function ReauthPrompt({
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /*
+    "code" once the person asked for an emailed code instead: the way in for an
+    account that signs in only with Google or Apple and has no password to give.
+  */
+  const [mode, setMode] = useState<"password" | "code">("password");
+  const [sentTo, setSentTo] = useState("");
+  const [devCode, setDevCode] = useState<string | null>(null);
 
   const close = () => {
     // Never leave a typed password sitting in state behind a closed modal.
     setPassword("");
     setError(null);
     setBusy(false);
+    setMode("password");
+    setDevCode(null);
     onClose();
+  };
+
+  const askForCode = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/me/reauth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sendCode: true }),
+      });
+      const j = (await res.json().catch(() => ({}))) as { sentTo?: string; devCode?: string };
+      if (res.ok) {
+        setMode("code");
+        setPassword("");
+        setSentTo(j.sentTo ?? "");
+        setDevCode(j.devCode ?? null);
+      } else {
+        setError(res.status === 429 ? t.auth.reauthTooMany : t.auth.verify.errors.email_failed);
+      }
+    } catch {
+      setError(t.auth.verify.errors.email_failed);
+    }
+    setBusy(false);
   };
 
   const submit = async () => {
@@ -58,7 +92,7 @@ export function ReauthPrompt({
       const res = await fetch("/api/me/reauth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify(mode === "code" ? { code: password } : { password }),
       });
       if (res.ok) {
         setPassword("");
@@ -67,7 +101,9 @@ export function ReauthPrompt({
         onVerified();
         return;
       }
-      setError(res.status === 429 ? t.auth.reauthTooMany : t.auth.reauthWrong);
+      setError(
+        res.status === 429 ? t.auth.reauthTooMany : mode === "code" ? t.auth.reauthCodeWrong : t.auth.reauthWrong
+      );
     } catch {
       setError(t.auth.reauthWrong);
     }
@@ -91,13 +127,26 @@ export function ReauthPrompt({
       }
     >
       <p className="mb-3 text-[0.8125rem] leading-relaxed text-ink-700">{body ?? t.auth.reauthBody}</p>
-      <Field label={t.auth.reauthPassword}>
+      {mode === "code" && (
+        <p className="mb-3 text-[0.8125rem] text-ink-700">{t.auth.reauthCodeSent.replace("{email}", sentTo)}</p>
+      )}
+      {devCode && (
+        <p className="mb-3 rounded-ctl bg-sunken px-3 py-2 text-xs text-ink-700">
+          {t.auth.verify.devCode.replace("{code}", devCode)}
+        </p>
+      )}
+      <Field label={mode === "code" ? t.auth.verify.codeLabel : t.auth.reauthPassword}>
         <Input
-          type="password"
+          key={mode}
+          type={mode === "code" ? "text" : "password"}
+          inputMode={mode === "code" ? "numeric" : undefined}
+          dir="ltr"
           value={password}
           autoFocus
-          autoComplete="current-password"
-          onChange={(e) => setPassword(e.target.value)}
+          autoComplete={mode === "code" ? "one-time-code" : "current-password"}
+          onChange={(e) =>
+            setPassword(mode === "code" ? e.target.value.replace(/\D/g, "").slice(0, 6) : e.target.value)
+          }
           // Enter submits: this is a one-field form and reaching for the mouse
           // to confirm a password is the kind of friction that gets a control
           // switched off.
@@ -107,6 +156,16 @@ export function ReauthPrompt({
         />
       </Field>
       {error && <p className="mt-2 text-[0.8125rem] text-danger">{error}</p>}
+      {mode === "password" && (
+        <button
+          type="button"
+          onClick={() => void askForCode()}
+          disabled={busy}
+          className="mt-3 text-[0.8125rem] text-ink-500 underline underline-offset-4 hover:text-ink-900"
+        >
+          {t.auth.reauthUseCode}
+        </button>
+      )}
     </Modal>
   );
 }

@@ -193,6 +193,14 @@ export const CAPABILITIES = [
     must never resolve to more access than the rule it replaced.
   */
   "settings.support_visits",
+  /*
+    HIPAA mode and its sign-in rules (Settings → Security, 2026-12-04), and the
+    clinic's own activity log. Full control only, like support visits: no
+    job's defaults and no inheritance, because both decide or reveal who saw
+    which patient.
+  */
+  "settings.security",
+  "settings.audit",
 ] as const;
 
 export type Capability = (typeof CAPABILITIES)[number];
@@ -246,6 +254,8 @@ const REQUIRES: Partial<Record<Capability, Capability[]>> = {
   "settings.whatsapp": ["settings"],
   "settings.tags": ["settings"],
   "settings.support_visits": ["settings"],
+  "settings.security": ["settings"],
+  "settings.audit": ["settings"],
 };
 
 /** Every capability's prerequisites are held. */
@@ -692,6 +702,8 @@ export const CAPABILITY_GROUPS: {
       "settings.whatsapp",
       "settings.tags",
       "settings.support_visits",
+      "settings.security",
+      "settings.audit",
       "settings.staff",
     ],
     area: "admin",

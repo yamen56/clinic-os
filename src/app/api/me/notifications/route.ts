@@ -28,9 +28,22 @@ export async function GET(req: Request) {
   if (!s) return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
   const q = new URL(req.url).searchParams;
 
+  /*
+    Until this session has passed the emailed code, a HIPAA-mode clinic's
+    notifications are not shown (migration 0132). The bell is account-wide, so
+    without this a person who skipped /verify and opened another clinic would
+    still read the first clinic's patient names in it.
+  */
+  const passed = !!s.mfaAt;
+  const shown = `($2::boolean or n.clinic_id is null
+                   or not exists (select 1 from clinics h where h.id = n.clinic_id and h.hipaa_mode))`;
+
   const countUnread = (c: import("pg").PoolClient) =>
     c
-      .query(`select count(*)::int as n from notifications where user_id = $1 and read_at is null`, [s.user.id])
+      .query(
+        `select count(*)::int as n from notifications n where n.user_id = $1 and n.read_at is null and ${shown}`,
+        [s.user.id, passed]
+      )
       .then((r) => r.rows[0].n as number);
 
   if (q.has("count")) {
@@ -61,11 +74,12 @@ export async function GET(req: Request) {
            left join users au on au.id = n.actor_id
            left join clinic_members acm on acm.clinic_id = n.clinic_id and acm.user_id = n.actor_id
           where n.user_id = $1
-            and ($2::timestamptz is null or n.created_at > $2)
+            and ($6::timestamptz is null or n.created_at > $6)
             and ($3::timestamptz is null or n.created_at < $3)
             and (not $4 or n.read_at is null)
+            and ${shown}
           order by n.created_at desc limit $5`,
-        [s.user.id, since, before, unreadOnly || !!since, limit + 1]
+        [s.user.id, passed, before, unreadOnly || !!since, limit + 1, since]
       )
     ).rows;
     return { rows, unread: await countUnread(c) };

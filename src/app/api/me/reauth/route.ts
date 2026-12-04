@@ -5,6 +5,7 @@ import { clientIp } from "@/lib/booking-public";
 import { rateLimitShared } from "@/lib/rate-limit-shared";
 import { audit } from "@/lib/audit";
 import { withSystem } from "@/lib/db";
+import { sendSessionCode, verifySessionCode } from "@/lib/mfa";
 
 /**
  * "Prove it is still you", for the few actions where a session is not enough.
@@ -39,8 +40,31 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "rate_limited" }, { status: 429 });
   }
 
-  const read = await readJsonCapped<{ password?: string }>(req, 4096);
+  const read = await readJsonCapped<{ password?: string; code?: string; sendCode?: boolean }>(req, 4096);
   if (!read.ok) return read.res;
+
+  /*
+    An emailed code, for an account with no password (2026-12-04).
+
+    Someone who signs in only with Google or Apple has no password to give, so
+    every action behind this check was closed to them. The code the sign-in
+    uses (lib/mfa.ts) proves the same thing: whoever holds this session can
+    read the account's mailbox right now.
+  */
+  if (read.body.sendCode) {
+    const sent = await sendSessionCode(session, { resend: false });
+    if (!sent.ok) {
+      return NextResponse.json({ error: sent.error }, { status: sent.error === "throttled" ? 429 : 400 });
+    }
+    return NextResponse.json({ ok: true, sentTo: sent.sentTo, devCode: sent.devCode });
+  }
+  if (read.body.code !== undefined) {
+    const typed = String(read.body.code).replace(/\D/g, "");
+    const r = await verifySessionCode(session, typed, { trust: false });
+    if (!r.ok) return NextResponse.json({ error: r.error, attemptsLeft: r.attemptsLeft }, { status: 403 });
+    await markReauthenticated(session.sessionId);
+    return NextResponse.json({ ok: true });
+  }
 
   const ok = await passwordMatchesUser(session.user.id, String(read.body.password ?? ""));
   if (!ok) {

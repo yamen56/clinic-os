@@ -19,7 +19,14 @@ export type EmailType =
   | "added-to-clinic"
   | "member-joined"
   | "payment-overdue"
-  | "account-suspended";
+  | "account-suspended"
+  /*
+    The emailed second step (lib/mfa.ts). It carries the code and nothing else:
+    no clinic name, no patient, no link. A mailbox read over someone's
+    shoulder then gives away a code that dies in ten minutes, and nothing
+    about who the clinic treats.
+  */
+  | "sign-in-code";
 export type EmailLocale = "en" | "ar";
 
 const cache = new Map<string, string>();
@@ -67,6 +74,8 @@ export type RenderOptions = {
   email?: string;
   /** The colleague a member-joined email is about. */
   member?: { name: string; email: string };
+  /** The six digits of a sign-in code. */
+  code?: string;
   /**
    * The header logo. A Clinic Pro clinic's own (lib/white-label), absolute;
    * omitted, Clinicti's mark.
@@ -102,6 +111,11 @@ const SUBJECTS: Record<EmailType, Record<EmailLocale, (o: RenderOptions) => stri
   "account-suspended": {
     en: (o) => `Access to ${o.clinic} is paused`,
     ar: (o) => `تم إيقاف الوصول إلى ${o.clinic} مؤقتًا`,
+  },
+  // Not the code itself: a subject is what lock screens and inbox lists show.
+  "sign-in-code": {
+    en: () => "Your Clinicti sign-in code",
+    ar: () => "رمز تسجيل الدخول إلى كلينيكتي",
   },
 };
 
@@ -230,6 +244,22 @@ We received a request to reset the password for your ${opts.clinic} account.
 ${opts.url}
 
 This link expires in 1 hour.`;
+    case "sign-in-code":
+      return ar
+        ? `مرحباً ${opts.name}،
+
+رمز تسجيل الدخول إلى كلينيكتي:
+
+${opts.code ?? ""}
+
+ينتهي هذا الرمز بعد 10 دقائق. إذا لم تحاول تسجيل الدخول للتو، فشخص ما يعرف كلمة مرورك: غيّرها الآن.`
+        : `Hi ${opts.name},
+
+Your Clinicti sign-in code:
+
+${opts.code ?? ""}
+
+This code expires in 10 minutes. If you did not just try to sign in, someone knows your password: change it now.`;
   }
 }
 
@@ -241,6 +271,7 @@ export function renderEmail(opts: RenderOptions): { subject: string; html: strin
     .replaceAll("{{email}}", escapeHtml(opts.email ?? ""))
     .replaceAll("{{member_name}}", escapeHtml(opts.member?.name ?? ""))
     .replaceAll("{{member_email}}", escapeHtml(opts.member?.email ?? ""))
+    .replaceAll("{{code}}", escapeHtml(opts.code ?? ""))
     .replaceAll("{{url}}", escapeUrl(opts.url))
     .replaceAll("{{app_url}}", escapeUrl(app))
     .replaceAll("{{app_host}}", escapeHtml(new URL(app).host))

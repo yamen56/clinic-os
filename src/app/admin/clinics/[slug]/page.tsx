@@ -8,6 +8,7 @@ import { Badge, type StatusKey } from "@/components/ui/badge";
 import { Avatar, EmptyState } from "@/components/ui/misc";
 import { ClinicAdminPanel } from "./clinic-admin-panel";
 import { DangerZone } from "./danger-zone";
+import { HipaaAdminOff } from "./hipaa-admin-off";
 import { DetailsForm } from "./details-form";
 import { PlanBilling } from "./plan-billing";
 import { MembersPanel, type AdminMember } from "./members-panel";
@@ -271,6 +272,7 @@ export default async function AdminClinicDetail({
               </ul>
             </Card>
           </div>
+          {!deleted && clinic.hipaa_mode && s.adminCaps["clinics.edit"] && <HipaaAdminOff clinicId={clinic.id} />}
           {/* At the foot of the clinic's first tab, where the agency looks for it: stop access, or delete. */}
           {deleted && s.adminCaps["clinics.delete"] && (
             <DangerZone clinic={{ id: clinic.id, slug: clinic.slug, deletedAt: new Date(clinic.deleted_at).toISOString() }} />

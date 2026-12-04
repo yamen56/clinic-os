@@ -6,8 +6,6 @@ import { actionIp, isThrottled, recordFailure, clearFailures, auditSignIn } from
 import { withSystem } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import {
-  createSession,
-  setSessionCookie,
   verifyPassword,
   destroySession,
   getSession,
@@ -17,6 +15,7 @@ import {
 import { LOCALE_COOKIE } from "@/lib/i18n";
 import { landingPathIn, resolveCapabilities, type MemberRole } from "@/lib/permissions";
 import { maskByFeatures, resolveFeatures } from "@/lib/features";
+import { startSignedInSession, throughSecondStep } from "@/lib/sign-in";
 
 export type LoginState = { error?: string; to?: string };
 
@@ -81,9 +80,12 @@ export async function loginAction(
   // Proved the account is theirs — forget its failures, but not the address's.
   await clearFailures("login", email);
 
-  const token = await createSession(user.id);
-  await setSessionCookie(token);
+  const { verified } = await startSignedInSession(user.id);
   (await cookies()).set(LOCALE_COOKIE, user.locale, { maxAge: 365 * 86400, path: "/" });
+  // Every destination below passes through here: /verify first when this sign-in owes the emailed code.
+  const go = async (to: string): Promise<LoginState> => ({
+    to: await throughSecondStep({ id: user.id, isSuperAdmin: user.is_super_admin }, verified, to),
+  });
 
   /*
     The access comes back with the slug, not just the slug.
@@ -118,7 +120,7 @@ export async function loginAction(
   const clinicSlugs = memberships.map((m) => m.slug);
 
   const wanted = safeNextPath(String(formData.get("next") ?? ""));
-  if (wanted) return { to: wanted };
+  if (wanted) return go(wanted);
 
   const home = landingPathFor({ isSuperAdmin: user.is_super_admin, clinicSlugs });
   /*
@@ -127,13 +129,13 @@ export async function loginAction(
     more than one.
   */
   const only = memberships.length === 1 && !user.is_super_admin ? memberships[0] : null;
-  if (!only) return { to: home };
+  if (!only) return go(home);
 
   const caps = maskByFeatures(
     resolveCapabilities(only.permissions, { isOwner: !!only.is_owner, role: only.role }),
     resolveFeatures(only.features)
   );
-  return { to: landingPathIn(only.slug, caps) };
+  return go(landingPathIn(only.slug, caps));
 }
 
 export async function logoutAction() {

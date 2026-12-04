@@ -91,9 +91,16 @@ export async function createBranch(c: PoolClient, b: NewBranch): Promise<{ clini
     vocabulary: main.vocabulary,
   });
   const id = p.clinicId;
+  /*
+    A branch of a clinic in HIPAA mode starts in it too (migration 0132). The
+    same people work there, so a branch that skipped the emailed code would
+    become the easy door into the same account.
+  */
   await c.query(
-    `update clinics set group_id = $2, address = $3, address_ar = $4, google_maps_url = null where id = $1`,
-    [id, groupId, b.address ?? null, b.addressAr ?? null]
+    `update clinics set group_id = $2, address = $3, address_ar = $4, google_maps_url = null,
+            hipaa_mode = $5, hipaa_mode_at = case when $5 then now() end, hipaa_mode_by = $6
+      where id = $1`,
+    [id, groupId, b.address ?? null, b.addressAr ?? null, !!main.hipaa_mode, main.hipaa_mode ? main.hipaa_mode_by : null]
   );
 
   // The other owners own this branch too; the chosen staff join with the job and access they have at the main clinic.

@@ -40,6 +40,9 @@ export async function apiClinic(
       are stale and to try again with better ones, which would send an
       already-signed-in browser round the login loop; the credentials are fine,
       the clinic is gone.
+
+      `mfa_required` is a 401 on purpose: the credentials are not yet enough,
+      and the page around the call sends the person to /verify.
     */
     const status =
       code === "forbidden" || code === "deleted" || code === "support_required"

@@ -85,6 +85,9 @@ export const en = {
     reauthConfirm: "Confirm",
     reauthWrong: "That password is not correct.",
     reauthTooMany: "Too many attempts. Wait about 15 minutes and try again.",
+    reauthUseCode: "Email me a code instead",
+    reauthCodeSent: "Enter the code we emailed to {email}.",
+    reauthCodeWrong: "That code isn't right, or it has expired.",
     signIn: "Sign in",
     signOut: "Sign out",
     emailPlaceholder: "you@clinic.com",
@@ -142,6 +145,31 @@ export const en = {
       tooShort: "Password must be at least 8 characters.",
       mismatch: "The two passwords don't match.",
       invalidToken: "This link is no longer valid. Ask for a new one.",
+    },
+    /* /verify: the emailed second step a HIPAA-mode clinic, or the agency panel, asks for (lib/mfa.ts). */
+    verify: {
+      title: "Check your email",
+      sub: "We sent a 6-digit code to {email}. Enter it to finish signing in.",
+      sending: "Sending your code…",
+      why: "Your clinic asks for this second step to protect patient records.",
+      codeLabel: "Sign-in code",
+      submit: "Continue",
+      trust: "Trust this device for 30 days",
+      trustHint: "Only on a computer or phone that nobody else uses.",
+      resend: "Send a new code",
+      resendIn: "Send a new code in {s}s",
+      resent: "A new code is on its way.",
+      signOut: "Sign in as someone else",
+      devCode: "Development: email is not set up, so here is the code: {code}",
+      errors: {
+        wrong: "That code isn't right. {left} tries left.",
+        expired: "That code has expired. Send a new one.",
+        too_many: "Too many wrong tries. Send a new code.",
+        throttled: "Too many codes asked for. Wait a while, then try again.",
+        email_failed: "We couldn't send the email. Try again in a minute.",
+        no_email: "Email isn't set up, so a code can't be sent. Contact Clinicti support.",
+        wait: "Wait {s}s before asking for another code.",
+      },
     },
   },
   invite: {
@@ -1028,6 +1056,15 @@ export const en = {
     addsModules: "Switches on:",
     addsDevices: "Machines it connects:",
     addsFiles: "Patient results:",
+
+    /* --- HIPAA mode, from the agency's side --- */
+    hipaaOnTitle: "HIPAA mode is on",
+    hipaaOnBody:
+      "Everyone at this clinic needs an emailed code to sign in. If email has stopped reaching them, turn it off here. The clinic's owners are told, with your reason.",
+    hipaaTurnOff: "Turn HIPAA mode off",
+    hipaaReason: "Why",
+    hipaaReasonHint: "The owners see this. For example: emails are not arriving at the clinic.",
+    hipaaTurnedOff: "HIPAA mode turned off",
 
     /* --- deletion --- */
     dangerZone: "Danger zone",
@@ -2535,6 +2572,8 @@ export const en = {
     "settings.whatsapp": "Connect and manage WhatsApp",
     "settings.tags": "Patient tags",
     "settings.support_visits": "Support visits",
+    "settings.security": "Security and HIPAA mode",
+    "settings.audit": "Activity log",
   },
   /** One line under each switch on the access editor: what it actually lets somebody do. */
   capsHelp: {
@@ -2580,6 +2619,9 @@ export const en = {
     "settings.tags": "The tags patients can be labelled with.",
     "settings.support_visits":
       "See when the Clinicti team entered the workspace, why, and which patient files they opened.",
+    "settings.security":
+      "Turn HIPAA mode on or off: emailed sign-in codes, screen lock and the other safeguards for every member.",
+    "settings.audit": "See who signed in, opened which patient file, changed records and exported data.",
     "settings.staff": "Invite staff and change what each person can do.",
   },
   /**
@@ -6134,6 +6176,48 @@ export const en = {
     editNote: "Note",
     saveNote: "Save note",
     noteSaved: "Note saved",
+  },
+  /*
+    Settings → Security: HIPAA mode (migration 0132). `doesCode` is the one
+    safeguard in force today; each later one gets its own line when it ships,
+    never before. The claim line is the wording rule in docs/security/README.md.
+  */
+  security: {
+    tab: "Security",
+    title: "Security",
+    sub: "How people sign in to this clinic, and the safeguards around patient records.",
+    hipaaTitle: "HIPAA mode",
+    onSince: "On since {date}.",
+    onSinceBy: "On since {date}, turned on by {name}.",
+    off: "Off.",
+    whatItDoes: "What it does",
+    doesCode:
+      "Everyone signing in to this clinic enters a code emailed to them. A device they choose to trust skips it for 30 days.",
+    claim:
+      "HIPAA mode adds safeguards modelled on the HIPAA Security Rule. On its own it does not make a clinic HIPAA compliant, and Clinicti does not sign Business Associate Agreements.",
+    turnOn: "Turn on HIPAA mode",
+    turnOnNote: "We'll email you a code first, to be sure email reaches this clinic before everyone depends on it.",
+    turnOff: "Turn off HIPAA mode",
+    turnOffNote: "The other owners will be told.",
+    enterCode: "Enter the code we emailed to {email}.",
+    enterPassword: "Enter your password to turn HIPAA mode off.",
+    confirmOn: "Turn on",
+    confirmOff: "Turn off",
+    turnedOn: "HIPAA mode is on. Everyone will be asked for an emailed code the next time they open the clinic.",
+    turnedOff: "HIPAA mode is off.",
+    noEmail: "Email isn't set up on this server, so HIPAA mode can't be turned on. Contact Clinicti support.",
+    errors: {
+      wrong: "That code isn't right. {left} tries left.",
+      expired: "That code has expired. Start again.",
+      too_many: "Too many wrong tries. Start again.",
+      password: "That password isn't right.",
+      throttled: "Too many codes asked for. Wait a while, then try again.",
+      email_failed: "We couldn't send the email. Try again in a minute.",
+      no_email: "Email isn't set up on this server. Contact Clinicti support.",
+      wait: "Wait a minute before asking for another code.",
+      forbidden: "Only the clinic's owner can change this.",
+      failed: "That didn't work. Try again.",
+    },
   },
   supportVisits: {
     tab: "Support visits",

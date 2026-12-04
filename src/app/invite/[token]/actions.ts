@@ -2,7 +2,8 @@
 
 import { redirect } from "next/navigation";
 import { after } from "next/server";
-import { hashPassword, verifyPassword, createSession, setSessionCookie } from "@/lib/auth";
+import { hashPassword, verifyPassword } from "@/lib/auth";
+import { startSignedInSession } from "@/lib/sign-in";
 import { consumeAuthToken, wasJustConsumed } from "@/lib/invites";
 import { withSystem } from "@/lib/db";
 import { sendEmail, renderEmail } from "@/lib/email";
@@ -39,8 +40,8 @@ export async function acceptInviteAction(
       : await wasJustConsumed(token, "invite", password, verifyPassword);
   if (!ok) return { error: "invalidToken" };
 
-  const session = await createSession(ok.userId);
-  await setSessionCookie(session);
+  // The invitation link was emailed to them, so this sign-in has already proved the mailbox.
+  await startSignedInSession(ok.userId, { mailboxProved: true });
 
   /*
     Only when this submission is the one that spent the token — the replay path

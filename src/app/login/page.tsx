@@ -6,6 +6,7 @@ import { LanguageToggle } from "@/components/language-toggle";
 import { BrandMark } from "@/components/brand-mark";
 import { googleConfigured } from "@/lib/google-oauth";
 import { appleConfigured } from "@/lib/apple-oauth";
+import { throughSecondStep } from "@/lib/sign-in";
 
 /**
  * Auth is the one working-adjacent screen on the night surface — the brand
@@ -27,15 +28,21 @@ export default async function LoginPage({
       whose dashboard was taken away on /c/<slug> and bouncing them from there.
     */
     const only = s.memberships.length === 1 && !s.user.isSuperAdmin ? s.memberships[0] : null;
-    redirect(
+    const to =
       next ??
-        (only
-          ? landingPathIn(only.clinicSlug, only.caps)
-          : landingPathFor({
-              isSuperAdmin: s.user.isSuperAdmin,
-              clinicSlugs: s.memberships.map((m) => m.clinicSlug),
-            }))
-    );
+      (only
+        ? landingPathIn(only.clinicSlug, only.caps)
+        : landingPathFor({
+            isSuperAdmin: s.user.isSuperAdmin,
+            clinicSlugs: s.memberships.map((m) => m.clinicSlug),
+          }));
+    /*
+      And through /verify when the session still owes the emailed code
+      (migration 0132). The action already answers with /verify, but this
+      re-render lands first, so without it the person reached the clinic
+      picker as if the code had been typed.
+    */
+    redirect(await throughSecondStep({ id: s.user.id, isSuperAdmin: s.user.isSuperAdmin }, !!s.mfaAt, to));
   }
   return (
     <main className="surface-night flex min-h-dvh flex-col">

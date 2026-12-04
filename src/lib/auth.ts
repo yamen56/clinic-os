@@ -86,6 +86,12 @@ export type ClinicProfile = {
   deletedAt: string | null;
   /** The branch group it is in (migration 0120), or null for a clinic on its own. */
   groupId: string | null;
+  /**
+   * The clinic's HIPAA mode (migration 0132, docs/security/hipaa-mode.md).
+   * Carried here so requireClinic can demand the emailed second step without
+   * a second query.
+   */
+  hipaaMode: boolean;
 };
 
 export type Membership = ClinicProfile & {
@@ -125,6 +131,11 @@ export type SessionInfo = {
    * migrations/0067 and `requireClinic`.
    */
   supportVisit: { id: string; clinicId: string } | null;
+  /**
+   * When this session passed the emailed second step, or null if it hasn't.
+   * A HIPAA-mode clinic refuses a session without it (`requireClinic`).
+   */
+  mfaAt: string | null;
   memberships: Membership[];
   /**
    * What this person may do in the agency panel. All false for everybody who
@@ -175,6 +186,11 @@ type SessionOpts = {
   /** Where the sign-in came from. `createSession` reads it off the request. */
   ip?: string;
   supportVisitId?: string;
+  /**
+   * The session starts having passed the second step: a trusted device, a link
+   * that proved the mailbox, or a support session carrying over the admin's.
+   */
+  mfaAt?: string | Date | null;
 };
 
 /**
@@ -193,11 +209,11 @@ export async function insertSession(
 ): Promise<string> {
   const token = randomBytes(32).toString("hex");
   await c.query(
-    `insert into sessions (token_hash, user_id, impersonated_by, expires_at, user_agent, support_visit_id, ip)
+    `insert into sessions (token_hash, user_id, impersonated_by, expires_at, user_agent, support_visit_id, ip, mfa_at)
      values ($1, $2, $3,
              coalesce((select expires_at from support_visits where id = $5),
                       now() + interval '${SESSION_DAYS} days'),
-             $4, $5, $6)`,
+             $4, $5, $6, $7)`,
     [
       hashToken(token),
       userId,
@@ -205,6 +221,7 @@ export async function insertSession(
       trimUserAgent(opts.userAgent),
       opts.supportVisitId ?? null,
       opts.ip ?? null,
+      opts.mfaAt ?? null,
     ]
   );
   return token;
@@ -326,11 +343,13 @@ const CLINIC_JSON = `json_build_object(
   'timezone', cl.timezone, 'currency', cl.currency, 'brandColor', cl.brand_color,
   'logoPath', cl.logo_path, 'defaultLocale', cl.default_locale,
   'subscriptionStatus', cl.subscription_status, 'vocabulary', cl.vocabulary,
-  'features', cl.features, 'deletedAt', cl.deleted_at, 'groupId', cl.group_id
+  'features', cl.features, 'deletedAt', cl.deleted_at, 'groupId', cl.group_id,
+  'hipaaMode', cl.hipaa_mode
 )`;
 
 type SessionRow = {
   session_id: string;
+  mfa_at: string | null;
   impersonated_by: string | null;
   support_visit_id: string | null;
   support_clinic_id: string | null;
@@ -395,7 +414,7 @@ export const getSession = cache(async (): Promise<SessionInfo | null> => {
          from touched t
         where sv.id = t.support_visit_id and sv.ended_at is null
      )
-     select s.id as session_id, s.impersonated_by,
+     select s.id as session_id, s.impersonated_by, s.mfa_at,
             sv.id as support_visit_id, sv.clinic_id as support_clinic_id,
             u.id, u.email, u.full_name, u.phone_e164, u.is_super_admin, u.admin_permissions,
             u.locale, u.settings,
@@ -419,6 +438,7 @@ export const getSession = cache(async (): Promise<SessionInfo | null> => {
 
   return {
     sessionId: row.session_id,
+    mfaAt: row.mfa_at ? new Date(row.mfa_at).toISOString() : null,
     impersonatedBy: row.impersonated_by,
     supportVisit:
       row.support_visit_id && row.support_clinic_id
@@ -494,8 +514,18 @@ export function safeNextPath(next: string | undefined | null): string | null {
 
 export class AuthError extends Error {
   constructor(
-    /** `support_required`: an agency admin outside a support visit for this clinic. */
-    public code: "unauthenticated" | "forbidden" | "suspended" | "deleted" | "support_required"
+    /**
+     * - `support_required`: an agency admin outside a support visit for this clinic.
+     * - `mfa_required`: signed in, but this session hasn't passed the emailed
+     *   second step that a HIPAA-mode clinic, or the agency panel, asks for.
+     */
+    public code:
+      | "unauthenticated"
+      | "forbidden"
+      | "suspended"
+      | "deleted"
+      | "support_required"
+      | "mfa_required"
   ) {
     super(code);
   }
@@ -507,9 +537,27 @@ export async function requireUser(): Promise<SessionInfo> {
   return s;
 }
 
+/**
+ * Whether the agency panel asks for the emailed second step.
+ *
+ * - **Why:** an agency admin can open any clinic's workspace through a support
+ *   visit, so their password alone opens more patient records than anyone's.
+ * - **When:** on in production. `ADMIN_MFA=1` turns it on in development,
+ *   `ADMIN_MFA=0` turns it off anywhere.
+ * - **Without email:** off. A code that can't be delivered would lock the
+ *   agency out of the one panel that can repair email. The ops alert
+ *   `email_unconfigured` is urgent for exactly that reason.
+ */
+export function adminMfaRequired(): boolean {
+  if (process.env.ADMIN_MFA === "0") return false;
+  if (process.env.ADMIN_MFA === "1") return true;
+  return process.env.NODE_ENV === "production" && Boolean(process.env.RESEND_API_KEY);
+}
+
 export async function requireSuperAdmin(): Promise<SessionInfo> {
   const s = await requireUser();
   if (!s.user.isSuperAdmin) throw new AuthError("forbidden");
+  if (adminMfaRequired() && !s.mfaAt) throw new AuthError("mfa_required");
   return s;
 }
 
@@ -591,6 +639,13 @@ export async function requireClinic(slug: string): Promise<ClinicAccess> {
     */
     if (m.deletedAt) throw new AuthError("deleted");
     if (m.subscriptionStatus === "suspended" && !s.user.isSuperAdmin) throw new AuthError("suspended");
+    /*
+      HIPAA mode: no patient record opens for a session that hasn't proved the
+      mailbox. Checked here, the one gate every page, API route and server
+      action goes through, rather than at sign-in alone. A session that
+      predates the switch being turned on is caught on its next request.
+    */
+    if (m.hipaaMode && !s.mfaAt) throw new AuthError("mfa_required");
     return {
       session: s,
       clinicId: m.clinicId,
@@ -629,6 +684,8 @@ export async function requireClinic(slug: string): Promise<ClinicAccess> {
     if (s.supportVisit?.clinicId !== clinic.id || !s.adminCaps["clinics.impersonate"]) {
       throw new AuthError("support_required");
     }
+    // The clinic's own rule binds its support visitors too.
+    if (clinic.hipaaMode && !s.mfaAt) throw new AuthError("mfa_required");
     const features = resolveFeatures(clinic.features as unknown as Record<string, unknown>);
     return {
       session: s,

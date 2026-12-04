@@ -17,6 +17,7 @@ import { sendEmail, renderEmail } from "@/lib/email";
 import { appUrl } from "@/lib/urls";
 import { withSystem } from "@/lib/db";
 import { audit } from "@/lib/audit";
+import { notifyUser } from "@/lib/notify";
 import { normalizePhone } from "@/lib/phone";
 import { sanitizeHtml } from "@/lib/esign/render";
 import { deleteClinicFiles } from "@/lib/storage";
@@ -679,6 +680,66 @@ export async function restoreClinicAction(clinicId: string): Promise<{ error?: s
 }
 
 /**
+ * The agency turns a clinic's HIPAA mode off (migration 0132).
+ *
+ * This is the way out when email stops reaching a clinic. With the mode on,
+ * nobody there signs in without an emailed code, and the clinic's own switch
+ * asks for one too, so a broken mailbox locks everyone out with no way back.
+ *
+ * - A written reason is required, and it goes into the audit row filed against
+ *   the clinic.
+ * - Every owner is told, so a quiet turn-off is impossible even from here.
+ */
+export async function adminTurnOffHipaaAction(
+  clinicId: string,
+  reason: string
+): Promise<{ error?: "reason" | "not_found" }> {
+  const s = await requireAdminCap("clinics.edit");
+  const why = String(reason ?? "").trim().slice(0, 500);
+  if (why.length < 5) return { error: "reason" };
+
+  const slug = await withSystem(async (c) => {
+    const r = await c.query<{ slug: string }>(
+      `update clinics set hipaa_mode = false, hipaa_mode_at = now(), hipaa_mode_by = $2
+        where id = $1 and hipaa_mode and deleted_at is null
+        returning slug`,
+      [clinicId, s.user.id]
+    );
+    if (!r.rowCount) return null;
+    await audit(c, {
+      clinicId,
+      userId: s.user.id,
+      action: "clinic.hipaa_mode.off",
+      entity: "clinic",
+      entityId: clinicId,
+      detail: { by: "agency", reason: why },
+    });
+    const owners = await c.query<{ user_id: string; locale: string | null }>(
+      `select cm.user_id, u.locale
+         from clinic_members cm join users u on u.id = cm.user_id
+        where cm.clinic_id = $1 and cm.is_owner and cm.active`,
+      [clinicId]
+    );
+    for (const o of owners.rows) {
+      const ar = o.locale !== "en";
+      await notifyUser(c, o.user_id, {
+        clinicId,
+        kind: "security_alert",
+        title: ar ? "أوقف دعم كلينيكتي وضع HIPAA" : "Clinicti support turned HIPAA mode off",
+        body: ar
+          ? `السبب: ${why}. لم يعد تسجيل الدخول يتطلب رمزاً بالبريد. أعد تشغيله من الإعدادات ← الأمان متى وصلك البريد.`
+          : `Reason: ${why}. Signing in no longer needs an emailed code. Turn it back on in Settings → Security once email reaches you.`,
+        url: `/c/${r.rows[0].slug}/settings/security`,
+      });
+    }
+    return r.rows[0].slug;
+  });
+  if (!slug) return { error: "not_found" };
+  revalidatePath(`/admin/clinics/${slug}`);
+  return {};
+}
+
+/**
  * The irreversible one.
  *
  * Normally the worker does this on the window expiring; this is the manual
@@ -777,7 +838,8 @@ export async function exitImpersonationAction() {
       });
     }
     await c.query(`delete from sessions where id = $1`, [s.sessionId]);
-    return { token: await insertSession(c, s.user.id), slug };
+    // Back in the agency panel with the second step the visit carried, not asked for it again.
+    return { token: await insertSession(c, s.user.id, { mfaAt: s.mfaAt }), slug };
   });
   await setSessionCookie(token);
   // The Activity tab, where the visit that just ended is the top line (admin rebuilt 2026-11-27).
@@ -838,6 +900,13 @@ export async function impersonateAction(
       impersonatedBy: s.user.id,
       supportVisitId: visitId,
       userAgent: ua ?? undefined,
+      ip,
+      /*
+        The admin's own second step carries into the visit. A HIPAA-mode
+        clinic then opens without a second code, and one the admin never
+        passed keeps that clinic shut (requireClinic).
+      */
+      mfaAt: s.mfaAt,
     });
   });
   if (!token) return { error: "not_found" };

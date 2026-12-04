@@ -10,6 +10,7 @@ import {
   Link2,
   LifeBuoy,
   ListPlus,
+  LockKeyhole,
   type LucideIcon,
   MessageCircle,
   MonitorSmartphone,
@@ -57,6 +58,8 @@ export function settingsItems(
     // What the clinic's subscription includes (lib/plans) — read-only, for anyone in Settings.
     { href: `${base}/plan`, label: t.plans.yourPlan, icon: BadgeCheck, group: "clinic" },
     { href: `${base}/support-visits`, label: t.supportVisits.tab, icon: LifeBuoy, group: "clinic", show: caps["settings.support_visits"] },
+    // HIPAA mode and the sign-in rules that come with it (migration 0132).
+    { href: `${base}/security`, label: t.security.tab, icon: LockKeyhole, group: "clinic", show: caps["settings.security"] },
     { href: `${base}/staff`, label: t.settings.staff, icon: Users, group: "team", show: caps["settings.staff"] },
     { href: `${base}/services`, label: t.settings.services, icon: Stethoscope, group: "services", show: caps["settings.services"] },
     { href: `${base}/prices`, label: t.settings.treatmentPrices, icon: Tooth, group: "services", show: has.dental && caps["settings.services"] },

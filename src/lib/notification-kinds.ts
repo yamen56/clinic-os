@@ -185,6 +185,8 @@ export function prefKeyFor(kind: string): PrefKey | null {
     case "whatsapp_message":
       return "patient_messages";
     case "document_integrity":
+    // HIPAA mode switched, an export of every patient, a locked-out account: an owner must hear it.
+    case "security_alert":
     case "test":
       return null;
   }
@@ -229,6 +231,7 @@ const URGENT = new Set([
   "whatsapp_restricted",
   "ai_escalation",
   "document_integrity",
+  "security_alert",
 ]);
 /** The subset that also reaches a staff member's own WhatsApp when push cannot. */
 export const WHATSAPP_FALLBACK = new Set(["whatsapp_disconnected", "whatsapp_errors", "ai_escalation"]);

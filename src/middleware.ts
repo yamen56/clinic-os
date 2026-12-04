@@ -49,6 +49,8 @@ export function middleware(req: NextRequest) {
     pathname.startsWith("/admin") ||
     pathname.startsWith("/c/") ||
     pathname.startsWith("/sign-device/") ||
+    // The emailed second step: a session already exists, it just isn't enough yet.
+    pathname === "/verify" ||
     pathname === "/";
 
   if (isProtected && !hasSession) {
@@ -94,6 +96,7 @@ export const config = {
     "/reset/:path*",
     "/login",
     "/forgot",
+    "/verify",
     "/api/public/:path*",
     // Machines carry a key, not a session, so they meet the same floor — and a
     // flood of made-up keys is refused here before each costs a key lookup.

@@ -279,6 +279,11 @@ async function buildFixture(su: Client, tag: string, seq: number): Promise<Fixtu
     `insert into push_subscriptions (user_id, endpoint, keys) values ($1, $2, '{}') returning id`,
     [user, `https://push.test/${tag}`]
   );
+  // 0132: one person's trusted browsers are nobody else's business.
+  await q(
+    `insert into trusted_devices (user_id, token_hash, expires_at) values ($1, $2, now() + interval '30 days') returning id`,
+    [user, `rls-device-${tag}`]
+  );
 
   /*
     Document signing.
@@ -650,6 +655,18 @@ async function main() {
     return r.rows[0].n as number;
   });
   ok(notifLeak === 0, "notifications of other users must be invisible");
+
+  // trusted devices (0132): only own
+  const devices = await withCtx(app, { userId: A.user, clinicId: A.clinic, role: "owner" }, async (c) => {
+    const r = await c.query(
+      `select count(*) filter (where user_id = $1)::int as own, count(*) filter (where user_id = $2)::int as other
+         from trusted_devices`,
+      [A.user, B.user]
+    );
+    return r.rows[0] as { own: number; other: number };
+  });
+  ok(devices.own === 1, "a person sees their own trusted devices");
+  ok(devices.other === 0, "trusted devices of other users must be invisible");
 
   // admin context sees everything
   const adminSees = await withCtx(app, { isAdmin: true }, async (c) => {

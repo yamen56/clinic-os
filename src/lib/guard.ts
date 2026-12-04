@@ -14,11 +14,17 @@ import type { AdminCapability } from "./admin-permissions";
 
 /** Page-level guards: translate auth failures into redirects. */
 
+/** Where a session goes to pass the emailed second step, and back from. */
+function verifyPath(next: string): string {
+  return `/verify?next=${encodeURIComponent(next)}`;
+}
+
 export async function guardAdmin(): Promise<SessionInfo> {
   try {
     return await requireSuperAdmin();
   } catch (e) {
     if (e instanceof AuthError && e.code === "forbidden") redirect("/");
+    if (e instanceof AuthError && e.code === "mfa_required") redirect(verifyPath("/admin"));
     redirect("/login");
   }
 }
@@ -36,6 +42,7 @@ export async function guardAdminCap(cap: AdminCapability): Promise<SessionInfo> 
       const s = await requireUser().catch(() => null);
       redirect(s?.user.isSuperAdmin ? "/admin" : "/");
     }
+    if (e instanceof AuthError && e.code === "mfa_required") redirect(verifyPath("/admin"));
     redirect("/login");
   }
 }
@@ -68,6 +75,8 @@ export async function guardClinic(slug: string): Promise<ClinicAccess> {
       // To the clinic's page in the agency panel, where "Open workspace" asks
       // for the reason and starts the visit — not to a dead end.
       if (e.code === "support_required") redirect(`/admin/clinics/${encodeURIComponent(slug)}`);
+      // HIPAA mode: the emailed code first, then back to this clinic.
+      if (e.code === "mfa_required") redirect(verifyPath(`/c/${slug}`));
     }
     redirect("/login");
   }

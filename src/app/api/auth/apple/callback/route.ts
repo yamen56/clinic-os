@@ -4,7 +4,8 @@ import { cookies } from "next/headers";
 import { auditSignIn } from "@/lib/auth-throttle";
 import { withSystem } from "@/lib/db";
 import { audit } from "@/lib/audit";
-import { createSession, setSessionCookie, landingPathFor, safeNextPath } from "@/lib/auth";
+import { landingPathFor, safeNextPath } from "@/lib/auth";
+import { startSignedInSession, throughSecondStep } from "@/lib/sign-in";
 import { LOCALE_COOKIE } from "@/lib/i18n";
 import { exchangeAppleCode, appleConfigured, APPLE_STATE_COOKIE } from "@/lib/apple-oauth";
 import { appUrl } from "@/lib/urls";
@@ -133,8 +134,7 @@ export async function POST(req: Request) {
   }
   const user = outcome.user;
 
-  const token = await createSession(user.id);
-  await setSessionCookie(token);
+  const { verified } = await startSignedInSession(user.id);
   jar.set(LOCALE_COOKIE, user.locale, { maxAge: 365 * 86400, path: "/" });
 
   const clinicSlugs = await withSystem(async (c) => {
@@ -149,9 +149,11 @@ export async function POST(req: Request) {
     return r.rows.map((x) => x.slug as string);
   });
 
-  const to =
-    safeNextPath(saved.next) ??
-    landingPathFor({ isSuperAdmin: user.is_super_admin, clinicSlugs });
+  const to = await throughSecondStep(
+    { id: user.id, isSuperAdmin: user.is_super_admin },
+    verified,
+    safeNextPath(saved.next) ?? landingPathFor({ isSuperAdmin: user.is_super_admin, clinicSlugs })
+  );
   return NextResponse.redirect(`${appUrl()}${to}`, 303);
 }
 
