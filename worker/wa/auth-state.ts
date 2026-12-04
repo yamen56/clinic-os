@@ -6,6 +6,49 @@ import {
   type SignalDataTypeMap,
 } from "@whiskeysockets/baileys";
 import { withSystem } from "../db";
+import { isSealed, openSecret, sealSecret } from "../../src/lib/crypto-secret";
+
+/*
+  The keys to a clinic's WhatsApp are sealed at rest (since 2026-12-04).
+
+  What these rows hold:
+  - They are the clinic's linked device: identity keys, Signal sessions and
+    pre-keys.
+  - A copy is enough to read the clinic's messages and send in its name, with
+    no QR code, until the phone unlinks the device.
+  - Until this change they sat in the database as plain JSON, and so in every
+    nightly backup and every support copy.
+
+  How a value is stored now:
+  - Each value is one jsonb *string*, `enc:v1:...`, sealed with
+    APP_ENCRYPTION_KEY (lib/crypto-secret).
+  - A value without the `enc:v1:` prefix was written before this change. It
+    reads exactly as it always did, so turning the key on needs no flag day.
+  - Without the key nothing is sealed. Local development and QA run this way.
+
+  The one hard failure is the one crypto-secret documents: a sealed row can't be
+  opened once the key is gone, and that clinic has to link WhatsApp again. That
+  is why the key has an offline copy (docs/security/encryption-and-keys.md).
+*/
+
+/** A value as Baileys hands it over, made ready for the jsonb column. */
+function storedForm(value: unknown): string {
+  const json = JSON.stringify(JSON.parse(JSON.stringify(value, BufferJSON.replacer)));
+  const sealed = sealSecret(json);
+  // Sealed: a jsonb string. Not sealed (no key): the object itself, as before.
+  return sealed === json ? json : JSON.stringify(sealed);
+}
+
+/** A stored row back into what Baileys expects, whichever form it was written in. */
+function readForm(stored: unknown): unknown {
+  if (typeof stored === "string" && isSealed(stored)) {
+    return JSON.parse(openSecret(stored), BufferJSON.reviver);
+  }
+  return JSON.parse(JSON.stringify(stored), BufferJSON.reviver);
+}
+
+/** Rows per statement when sealing what was written before the key was set. */
+const SWEEP_BATCH = 200;
 
 /**
  * Baileys auth state persisted per clinic in Postgres, so sessions survive
@@ -17,6 +60,8 @@ export async function useDbAuthState(clinicId: string): Promise<{
   clear: () => Promise<void>;
   /** Resolves once every write asked for so far has reached the database. */
   flush: () => Promise<void>;
+  /** Seals any row still stored plain, and says how many. Runs by itself 30s after the adapter opens. */
+  sealStored: () => Promise<number>;
 }> {
   /*
     Every write for this clinic goes through one queue, in the order Baileys
@@ -67,7 +112,7 @@ export async function useDbAuthState(clinicId: string): Promise<{
       );
       const out: Record<string, unknown> = {};
       for (const row of r.rows) {
-        out[row.key as string] = JSON.parse(JSON.stringify(row.value), BufferJSON.reviver);
+        out[row.key as string] = readForm(row.value);
       }
       return out;
     });
@@ -94,9 +139,7 @@ export async function useDbAuthState(clinicId: string): Promise<{
     await enqueue(() => withSystem(async (c) => {
       if (upserts.length) {
         const ks = upserts.map((u) => u.key);
-        const vs = upserts.map((u) =>
-          JSON.stringify(JSON.parse(JSON.stringify(u.value, BufferJSON.replacer)))
-        );
+        const vs = upserts.map((u) => storedForm(u.value));
         await c.query(
           `insert into whatsapp_auth_state (clinic_id, key, value)
            select $1, k, v::jsonb from unnest($2::text[], $3::text[]) as t(k, v)
@@ -119,6 +162,79 @@ export async function useDbAuthState(clinicId: string): Promise<{
   };
 
   const creds = ((await read("creds")) as ReturnType<typeof initAuthCreds>) ?? initAuthCreds();
+
+  /*
+    Seal what was written before the key was set.
+
+    Why a sweep is needed:
+    - Most rows would get sealed on their own, because Baileys rewrites creds
+      and sessions as it works.
+    - Pre-keys it never touches again would stay plain, and those are most of
+      the table.
+
+    What it does:
+    - Shortly after a clinic's session starts, the plain rows left are sealed
+      in place, a batch at a time.
+    - It runs outside the write queue, on purpose. A first sweep can be
+      thousands of rows, and Baileys' reads wait on that queue during the
+      connection handshake. It doesn't need the queue's ordering, because of
+      the conditional update below.
+    - It reads the stored text (`value::text`) rather than the parsed value, so
+      what gets sealed is exactly what was stored. A JavaScript number cannot
+      round a large value on the way through.
+    - A row is replaced only if it still holds the value that was read. A newer
+      write by another connection to the same clinic is never put back to an
+      older one; a row that changed is left for the next start.
+  */
+  const sweep = async (): Promise<number> => {
+    if (!process.env.APP_ENCRYPTION_KEY) return 0;
+    let sealed = 0;
+    for (;;) {
+      const { read: seen, updated } = await withSystem(async (c) => {
+        const r = await c.query<{ key: string; json: string }>(
+          /*
+            "Not sealed" rather than "not a string". Baileys stores some
+            values as plain JSON strings (the LID mappings), so being a string
+            does not make a row sealed.
+          */
+          `select key, value::text as json from whatsapp_auth_state
+            where clinic_id = $1
+              and not (jsonb_typeof(value) = 'string' and left(value #>> '{}', 7) = 'enc:v1:')
+            order by key limit $2`,
+          [clinicId, SWEEP_BATCH]
+        );
+        if (!r.rows.length) return { read: 0, updated: 0 };
+        const u = await c.query(
+          `update whatsapp_auth_state s set value = to_jsonb(t.v), updated_at = now()
+             from unnest($2::text[], $3::text[], $4::text[]) as t(k, o, v)
+            where s.clinic_id = $1 and s.key = t.k and s.value = t.o::jsonb`,
+          [
+            clinicId,
+            r.rows.map((x) => x.key),
+            r.rows.map((x) => x.json),
+            r.rows.map((x) => sealSecret(x.json)),
+          ]
+        );
+        return { read: r.rows.length, updated: u.rowCount ?? 0 };
+      });
+      sealed += updated;
+      // Done, or rows moved under us: stop rather than spin on the same ones.
+      if (seen < SWEEP_BATCH || updated < seen) return sealed;
+    }
+  };
+  if (process.env.APP_ENCRYPTION_KEY) {
+    // After the handshake rather than during it; unref'd so it never holds a process open.
+    const timer = setTimeout(() => {
+      sweep()
+        .then((n) => {
+          if (n) console.log(`[wa ${clinicId.slice(0, 8)}] sealed ${n} stored keys`);
+        })
+        .catch((e) =>
+          console.error(`[wa ${clinicId.slice(0, 8)}] sealing stored keys failed:`, (e as Error).message)
+        );
+    }, 30_000);
+    timer.unref?.();
+  }
 
   const state: AuthenticationState = {
     creds,
@@ -166,5 +282,6 @@ export async function useDbAuthState(clinicId: string): Promise<{
         );
       }),
     flush: () => tail,
+    sealStored: sweep,
   };
 }

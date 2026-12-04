@@ -3,7 +3,7 @@ import { withSystem } from "@/lib/db";
 import { getDict, getLocale } from "@/lib/i18n";
 import { fmtRelative } from "@/lib/dates";
 import { storageUsage } from "@/lib/storage";
-import { backupAgeHours, listBackupDetails } from "@/lib/backup";
+import { backupAgeHours, lastBackupVerifiedAt, listBackupDetails } from "@/lib/backup";
 import { publicLoad } from "@/lib/public-guard";
 import { effectiveDailyCap, warmupDay } from "@/lib/whatsapp-ramp";
 import { silenceByClinic, SILENCE_MIN_VOLUME, SILENCE_ALERT_RATIO } from "@/lib/whatsapp-health";
@@ -120,6 +120,8 @@ export default async function MonitoringPage() {
   */
   const backups = (await listBackupDetails().catch(() => [])).slice(-10).reverse();
   const backupAge = await backupAgeHours().catch(() => Infinity);
+  // The last clean `npm run backup:verify`; null when none was ever recorded.
+  const lastVerified = await lastBackupVerifiedAt().catch(() => null);
   /*
     Two different questions, and the second is the one that went unanswered for
     five weeks: how long since the last archive, and whether the worker could
@@ -584,7 +586,9 @@ export default async function MonitoringPage() {
               Database backups
             </span>
           }
-          sub={`Nightly, kept 14 days plus one a month for a year · ${BUCKET_HINT}`}
+          sub={`Nightly, kept 14 days plus one a month for a year · ${BUCKET_HINT} · last test-restore: ${
+            lastVerified ? fmtRelative(lastVerified.toISOString(), locale) : "never"
+          }`}
         />
         {backups.length === 0 ? (
           <p className="px-5 py-4 text-[0.8125rem] text-danger">
@@ -601,6 +605,10 @@ export default async function MonitoringPage() {
                     fraction of the one before it is the shape of a dump that
                     stopped halfway, and no age check would notice.
                   */}
+                  {/* Said for every row, so "encrypted" is read as a fact and not as the absence of a warning. */}
+                  <span className={b.encrypted ? "text-ink-400" : "text-warning"}>
+                    {b.encrypted ? "encrypted" : "not encrypted"}
+                  </span>
                   <span className="tnum">{(b.bytes / 1048576).toFixed(2)} MB</span>
                   <span className="tnum text-ink-400">
                     {b.takenAt ? fmtRelative(b.takenAt.toISOString(), locale) : "—"}

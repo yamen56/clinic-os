@@ -36,7 +36,13 @@
  */
 import { withSystem } from "@/lib/db";
 import { sendEmail, emailConfigured } from "@/lib/email";
-import { backupAgeHours, backupEngineReady } from "@/lib/backup";
+import {
+  backupAgeHours,
+  backupEngineReady,
+  isSealedArchiveName,
+  lastBackupVerifiedAt,
+  listBackups,
+} from "@/lib/backup";
 import { usingObjectStore, usingBackupVault, backupVaultSharesCredentials } from "@/lib/storage";
 import { appUrl } from "@/lib/urls";
 import { silenceByClinic, concerning } from "@/lib/whatsapp-health";
@@ -304,6 +310,67 @@ async function backupChecks(): Promise<Finding[]> {
   }
   // Where the archives are kept, as opposed to whether they are being written.
   out.push(...vaultChecks());
+  out.push(...(await archiveTrustChecks()));
+  return out;
+}
+
+/** Days without a clean test-restore before the notice goes up: a monthly drill, plus a few days' slack. */
+const VERIFY_DUE_DAYS = 35;
+
+/**
+ * Two things about the archives that their age doesn't show:
+ * - whether a stolen one could be read;
+ * - whether anybody has proved one can be restored.
+ *
+ * Both are notices. Nothing is broken, and each is fixed by somebody doing one
+ * thing on a weekday: set a key, or run the drill.
+ *
+ * Both are measured from storage rather than from this process's environment.
+ * BACKUP_ENCRYPTION_KEY lives only on the worker, and the web service runs these
+ * checks too. "The newest archive is plain" is true from either, and it is the
+ * fact that matters.
+ */
+async function archiveTrustChecks(): Promise<Finding[]> {
+  const out: Finding[] = [];
+  const newest = (await listBackups()).at(-1);
+  if (newest && !isSealedArchiveName(newest)) {
+    out.push({
+      key: "backup_unencrypted",
+      severity: "notice",
+      title: "The nightly backups are not encrypted",
+      detail:
+        `The newest archive (${newest.split("/").pop()}) is a plain .sql.gz. BACKUP_ENCRYPTION_KEY ` +
+        "is not set on the worker, so src/lib/backup.ts writes archives unsealed.",
+      impact:
+        "Nothing is broken today. Anyone who could read the backup bucket could read every clinic's patient records.",
+      steps: [
+        "Generate a long random value and set BACKUP_ENCRYPTION_KEY on the worker and in .env.production.local (DEPLOY.md, Encrypted archives).",
+        "Keep an offline copy: without it, no encrypted archive can be restored.",
+        "This clears by itself after the next nightly archive.",
+      ],
+    });
+  }
+  const verified = await lastBackupVerifiedAt();
+  const days = verified ? (Date.now() - verified.getTime()) / 86_400_000 : Infinity;
+  if (newest && days > VERIFY_DUE_DAYS) {
+    out.push({
+      key: "backup_unverified",
+      severity: "notice",
+      title:
+        days === Infinity
+          ? "No backup has ever been test-restored"
+          : `No backup has been test-restored for ${Math.floor(days)} days`,
+      detail:
+        "`npm run backup:verify` restores the newest archive into a scratch local database and " +
+        "leaves a record under _system/backup-checks/ when it comes back clean. None is newer " +
+        `than ${VERIFY_DUE_DAYS} days.`,
+      impact: "Nothing is broken today. A backup nobody has restored might fail on the day it is needed.",
+      steps: [
+        "On a machine with .env.production.local and a local Postgres (`npm run db`), run `npm run backup:verify`.",
+        "It should end with VERIFIED. This notice then clears by itself.",
+      ],
+    });
+  }
   return out;
 }
 

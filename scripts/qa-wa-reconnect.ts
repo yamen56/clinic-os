@@ -385,7 +385,15 @@ async function main() {
       saves.push(st.saveCreds());
     }
     await Promise.all(saves);
-    const back = (await db.query(`select value->>'qaCounter' as n from whatsapp_auth_state where clinic_id = $1 and key = 'creds'`, [g])).rows[0];
+    /*
+      Opened before reading, so this holds with APP_ENCRYPTION_KEY set too.
+      A sealed row is one jsonb string (worker/wa/auth-state.ts), and
+      `value->>'qaCounter'` on that reads null.
+    */
+    const { openSecret } = await import("../src/lib/crypto-secret");
+    const raw = (await db.query(`select value from whatsapp_auth_state where clinic_id = $1 and key = 'creds'`, [g])).rows[0]?.value;
+    const stored = (typeof raw === "string" ? JSON.parse(openSecret(raw)) : raw) as { qaCounter?: number } | undefined;
+    const back = { n: stored?.qaCounter === undefined ? undefined : String(stored.qaCounter) };
     check("the last save is what is stored", back?.n === "60", `stored ${back?.n}`);
 
     void st.state.keys.set({ "app-state-sync-version": { qa: { version: 7, hash: Buffer.alloc(0), indexValueMap: {} } } } as never);

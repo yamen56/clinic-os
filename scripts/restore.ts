@@ -23,6 +23,14 @@
  * `--verify` is the one to run on a schedule. A backup nobody has restored is a
  * belief rather than a safeguard, and the day you discover which it was is
  * always the worst available day.
+ *
+ * Since 2026-12-04:
+ * - A clean `--verify` leaves a small record in storage
+ *   (`_system/backup-checks/`). The monitoring page reads it, and an ops notice
+ *   says when none is newer than 35 days.
+ * - Archives the worker sealed with BACKUP_ENCRYPTION_KEY (`*.sql.gz.enc`) need
+ *   that key, or BACKUP_ENCRYPTION_KEY_PREVIOUS, in `.env.production.local` to be
+ *   opened here.
  */
 import { Client } from "pg";
 
@@ -56,15 +64,21 @@ async function list() {
   console.log(`\n${all.length} archive(s) in ${process.env.S3_BUCKET ?? "local storage"}/_system/backups/\n`);
   for (const b of [...all].reverse()) {
     console.log(
-      `  ${b.name}  ${(b.bytes / 1048576).toFixed(2).padStart(8)} MB  ${ageOf(b.takenAt)}`
+      `  ${b.name}  ${(b.bytes / 1048576).toFixed(2).padStart(8)} MB  ${ageOf(b.takenAt)}${
+        b.encrypted ? "" : "  (not encrypted)"
+      }`
     );
   }
-  console.log("");
+  const { lastBackupVerifiedAt } = await import("../src/lib/backup");
+  const verified = await lastBackupVerifiedAt().catch(() => null);
+  console.log(`\nlast test-restore: ${verified ? ageOf(verified) : "never"}\n`);
 }
 
 /** Pulls an archive back and restores it into a scratch database, then drops it. */
 async function verify() {
-  const { listBackupDetails, readBackup, restoreDatabase } = await import("../src/lib/backup");
+  const { listBackupDetails, readBackup, restoreDatabase, recordBackupVerified } = await import(
+    "../src/lib/backup"
+  );
   const all = await listBackupDetails();
   const wanted = value("--archive");
   const entry = wanted ? all.find((b) => b.name === wanted) : all[all.length - 1];
@@ -72,7 +86,11 @@ async function verify() {
     console.error(wanted ? `no archive named ${wanted}` : "there are no archives to verify");
     process.exit(1);
   }
-  console.log(`\nverifying ${entry.name} (${(entry.bytes / 1048576).toFixed(2)} MB, ${ageOf(entry.takenAt)})`);
+  console.log(
+    `\nverifying ${entry.name} (${(entry.bytes / 1048576).toFixed(2)} MB, ${ageOf(entry.takenAt)}, ${
+      entry.encrypted ? "encrypted" : "not encrypted"
+    })`
+  );
 
   const su = new Client({ connectionString: LOCAL_SUPER });
   await su.connect();
@@ -145,7 +163,17 @@ async function verify() {
 
   const ok = Number(unvalidated) === 0 && r.rows > 0;
   console.log(ok ? "\nVERIFIED — this archive restores cleanly.\n" : "\nFAILED — do not rely on this archive.\n");
-  if (!ok) process.exitCode = 1;
+  if (!ok) {
+    process.exitCode = 1;
+    return;
+  }
+  /*
+    The record is written only after a clean restore. It goes to storage, not
+    to the production database: the drill restores into a local scratch copy
+    and has no other reason to write to production.
+  */
+  await recordBackupVerified({ archive: entry.name, rows: r.rows, tables: r.tables });
+  console.log("recorded: the monitoring page now shows this test-restore.\n");
 }
 
 /** Puts an archive back into production. Empties it first. */

@@ -7,7 +7,16 @@
  * not by row counts, which say nothing about whether jsonb or Arabic survived.
  */
 import { Client } from "pg";
-import { backupDatabase, restoreDatabase, readBackup, listBackups, backupAgeHours } from "../src/lib/backup";
+import {
+  backupDatabase,
+  restoreDatabase,
+  readBackup,
+  listBackups,
+  backupAgeHours,
+  listBackupDetails,
+  recordBackupVerified,
+  lastBackupVerifiedAt,
+} from "../src/lib/backup";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -113,6 +122,100 @@ async function main() {
     await q(TARGET, `select full_name from patients where full_name ~ '[؀-ۿ]' limit 1`)
   ).rows[0];
   check("Arabic reads correctly out of the restored copy", !!sample?.full_name, sample?.full_name);
+
+  /* ------------------------------------------------- sealed archives */
+  /*
+    BACKUP_ENCRYPTION_KEY is set here, inside this process only. backup.ts
+    reads it on every call, so the archive above was the unsealed kind every
+    archive was before 2026-12-04. It stays the "old archive" for the checks
+    below: it has to keep restoring once a key is set.
+  */
+  console.log("\n▶ sealed archives");
+  const patientsIn = async (url: string) =>
+    Number((await q(url, `select count(*)::int n from patients`)).rows[0].n);
+  const keyA = `qa-a-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  const keyB = `qa-b-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  process.env.BACKUP_ENCRYPTION_KEY = keyA;
+  try {
+    const sealed = await backupDatabase({ url: SOURCE, keep: 20 });
+    check("with a key set, the archive is named as sealed", sealed.path.endsWith(".sql.gz.enc"), sealed.path.split("/").pop());
+    check("and says so", sealed.encrypted === true);
+    const sealedBytes = (await readBackup(sealed.path))!;
+    check(
+      "it starts with the sealed header, not gzip",
+      sealedBytes.subarray(0, 7).toString("latin1") === "COSBK1\n" && !(sealedBytes[0] === 0x1f && sealedBytes[1] === 0x8b)
+    );
+    check(
+      "and no Arabic or table name can be read out of it",
+      !sealedBytes.includes(Buffer.from("-- @table ")) && !sealedBytes.includes(Buffer.from("patients"))
+    );
+    const listed = (await listBackupDetails()).find((b) => b.key === sealed.path);
+    check("the listing marks it encrypted", listed?.encrypted === true);
+
+    const back = await restoreDatabase(sealedBytes, TARGET);
+    check("a sealed archive restores", back.rows === sealed.rows, `${back.rows} of ${sealed.rows} rows`);
+    let sealedBad = 0;
+    for (const [, sql] of CHECKS) {
+      if ((await q(SOURCE, sql)).rows[0].h !== (await q(TARGET, sql)).rows[0].h) sealedBad++;
+    }
+    check("with every content check identical", sealedBad === 0, `${sealedBad} mismatched`);
+
+    const inTarget = await patientsIn(TARGET);
+    const tampered = Buffer.from(sealedBytes);
+    tampered[Math.floor(tampered.length / 2)] ^= 0x01;
+    let tamperError = "";
+    try {
+      await restoreDatabase(tampered, TARGET);
+    } catch (e) {
+      tamperError = (e as Error).message;
+    }
+    check("one flipped bit is refused", /integrity/.test(tamperError), tamperError.slice(0, 70));
+    check("before anything in the target was emptied", (await patientsIn(TARGET)) === inTarget, `${inTarget} patients kept`);
+
+    const cut = sealedBytes.subarray(0, sealedBytes.length - 5);
+    let cutError = "";
+    try {
+      await restoreDatabase(cut, TARGET);
+    } catch (e) {
+      cutError = (e as Error).message;
+    }
+    check("a truncated archive is refused too", /integrity|truncated/.test(cutError), cutError.slice(0, 70));
+
+    process.env.BACKUP_ENCRYPTION_KEY = keyB;
+    let wrongKey = "";
+    try {
+      await restoreDatabase(sealedBytes, TARGET);
+    } catch (e) {
+      wrongKey = (e as Error).message;
+    }
+    check(
+      "the wrong key says which variable to set, and changes nothing",
+      /BACKUP_ENCRYPTION_KEY/.test(wrongKey) && (await patientsIn(TARGET)) === inTarget,
+      wrongKey.slice(0, 70)
+    );
+
+    // Rotation: the new key in front, the old one kept as _PREVIOUS.
+    process.env.BACKUP_ENCRYPTION_KEY_PREVIOUS = keyA;
+    const rotated = await restoreDatabase(sealedBytes, TARGET);
+    check("after rotation the previous key still opens older archives", rotated.rows === sealed.rows);
+    delete process.env.BACKUP_ENCRYPTION_KEY_PREVIOUS;
+
+    const oldStill = await restoreDatabase(archive!, TARGET);
+    check("an archive from before encryption still restores with a key set", oldStill.rows === result.rows);
+  } finally {
+    delete process.env.BACKUP_ENCRYPTION_KEY;
+    delete process.env.BACKUP_ENCRYPTION_KEY_PREVIOUS;
+  }
+
+  /* ------------------------------------------------- the test-restore record */
+  const before2 = await lastBackupVerifiedAt();
+  await recordBackupVerified({ archive: "qa-archive.sql.gz", rows: 1, tables: 1 });
+  const after2 = await lastBackupVerifiedAt();
+  check(
+    "a test-restore is recorded and read back as the newest",
+    !!after2 && Date.now() - after2.getTime() < 120_000 && (!before2 || after2 >= before2),
+    after2?.toISOString()
+  );
 
   /* ------------------------------- the archive can be dated, and ages */
   const age = await backupAgeHours();

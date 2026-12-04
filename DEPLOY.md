@@ -441,6 +441,36 @@ lives in the Cloudflare account. Versioning is what turns an overwrite or a
 delete into something recoverable, and no amount of application code can
 substitute for it.
 
+### Encrypted archives
+
+Set **`BACKUP_ENCRYPTION_KEY`** on the worker, and in `.env.production.local`.
+Every archive from then on is sealed with AES-256-GCM and named
+`clinicos-<time>.sql.gz.enc`. A bucket listing, a leaked storage key or a share
+set up by mistake then gives away ciphertext rather than the database.
+
+- **Without the key nothing restores.** Keep a copy offline, somewhere that is
+  neither Railway nor Cloudflare. Losing it loses every encrypted archive.
+- **Tampering is caught.** A restore checks the authentication tag before
+  anything in the target is touched, so a damaged or altered archive is refused
+  outright and never half-restored.
+- **Old archives still work.** Archives from before the key are plain `.sql.gz`
+  and restore as they always did.
+- **Rotating the key.** Move the old value to `BACKUP_ENCRYPTION_KEY_PREVIOUS`
+  and set a new one. Each archive records which key sealed it, and the error
+  for a missing key says which variable to set.
+- **No key, no skipped backup.** With no key, the worker still writes the backup
+  in plain form. /admin/monitoring shows each archive as encrypted or not, and
+  an ops notice stays up while the newest one is plain.
+
+### The monthly drill
+
+Run `npm run backup:verify` once a month.
+
+A clean run leaves a small record in storage, under `_system/backup-checks/`,
+never in the production database. /admin/monitoring shows the last
+test-restore. An ops notice appears when none has happened for 35 days, or when
+none ever has.
+
 ---
 
 ## How long a session is worth something

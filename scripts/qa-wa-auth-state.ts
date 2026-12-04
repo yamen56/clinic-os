@@ -182,6 +182,113 @@ async function main() {
       ])
     ).rows[0].n;
     check("nothing is left behind", Number(left) === 0, `${left} rows`);
+
+    /* ============================================ sealed at rest */
+    /*
+      APP_ENCRYPTION_KEY is set here, inside this process only.
+
+      crypto-secret reads the variable on every call, so the sections above ran
+      unsealed, as local development does, and this one runs as production
+      will. The rows written before it stand in for a clinic linked before
+      2026-12-04: plain JSON that has to keep working, then get sealed in place.
+    */
+    console.log("\n[sealed at rest]");
+    const rows = async () =>
+      (
+        await db.query<{ key: string; value: unknown; t: string }>(
+          `select key, value, jsonb_typeof(value) as t from whatsapp_auth_state where clinic_id = $1 order by key`,
+          [clinic.id]
+        )
+      ).rows;
+    const old = await useDbAuthState(clinic.id);
+    const oldKey = { k: randomBytes(32), n: 41 };
+    await old.state.keys.set({ "pre-key": { old: oldKey }, "lid-mapping": { "555": "123@lid" } } as never);
+    await old.saveCreds();
+    await old.flush();
+    check(
+      "without a key, values are stored as they always were",
+      (await rows()).every((r) => r.t !== "string" || r.key.startsWith("lid-mapping")),
+      (await rows()).map((r) => `${r.key}:${r.t}`).join(", ")
+    );
+
+    process.env.APP_ENCRYPTION_KEY = `qa-${randomBytes(16).toString("hex")}`;
+    try {
+      const sealedAdapter = await useDbAuthState(clinic.id);
+      check(
+        "a session linked before the key opens with it",
+        sealedAdapter.state.creds.registrationId === old.state.creds.registrationId
+      );
+      const plainBack = (await sealedAdapter.state.keys.get("pre-key", ["old"])) as unknown as Record<string, typeof oldKey>;
+      check(
+        "and its plain keys still read, byte for byte",
+        !!plainBack.old && Buffer.compare(plainBack.old.k, oldKey.k) === 0 && plainBack.old.n === 41
+      );
+      const fresh = { k: randomBytes(32), n: 42 };
+      await sealedAdapter.state.keys.set({ "pre-key": { fresh } } as never);
+      await sealedAdapter.flush();
+      const freshRow = (await rows()).find((r) => r.key === "pre-key:fresh");
+      check(
+        "a new write is stored sealed",
+        typeof freshRow?.value === "string" && (freshRow.value as string).startsWith("enc:v1:"),
+        String(freshRow?.value).slice(0, 12)
+      );
+      check(
+        "with none of the key material readable in the row",
+        !String(freshRow?.value).includes(fresh.k.toString("base64"))
+      );
+      const freshBack = (await sealedAdapter.state.keys.get("pre-key", ["fresh"])) as unknown as Record<string, typeof fresh>;
+      check(
+        "and reads back as the same bytes",
+        Buffer.isBuffer(freshBack.fresh?.k) && Buffer.compare(freshBack.fresh.k, fresh.k) === 0
+      );
+
+      const plainBefore = (await rows()).filter((r) => !String(r.value).startsWith("enc:v1:")).length;
+      const swept = await sealedAdapter.sealStored();
+      const afterSweep = await rows();
+      check(
+        "the sweep seals every row written before the key",
+        swept === plainBefore && afterSweep.every((r) => String(r.value).startsWith("enc:v1:")),
+        `${swept} sealed of ${plainBefore} plain`
+      );
+      check(
+        "including the LID mapping that was already a JSON string",
+        String(afterSweep.find((r) => r.key === "lid-mapping:555")?.value).startsWith("enc:v1:")
+      );
+      check("and a second sweep finds nothing to do", (await sealedAdapter.sealStored()) === 0);
+
+      const reopened2 = await useDbAuthState(clinic.id);
+      const all = (await reopened2.state.keys.get("pre-key", ["old", "fresh"])) as unknown as Record<string, { k: Buffer; n: number }>;
+      const lid = (await reopened2.state.keys.get("lid-mapping", ["555"])) as unknown as Record<string, string>;
+      check(
+        "after the sweep, everything reads as it did",
+        Buffer.compare(all.old.k, oldKey.k) === 0 &&
+          Buffer.compare(all.fresh.k, fresh.k) === 0 &&
+          lid["555"] === "123@lid" &&
+          reopened2.state.creds.registrationId === old.state.creds.registrationId
+      );
+
+      const keyWas = process.env.APP_ENCRYPTION_KEY;
+      process.env.APP_ENCRYPTION_KEY = "the-wrong-key";
+      let wrongKey = "";
+      try {
+        await reopened2.state.keys.get("pre-key", ["fresh"]);
+      } catch (e) {
+        wrongKey = (e as Error).message;
+      }
+      check("the wrong key refuses to open a sealed value", !!wrongKey, wrongKey.slice(0, 60));
+      delete process.env.APP_ENCRYPTION_KEY;
+      let noKey = "";
+      try {
+        await reopened2.state.keys.get("pre-key", ["fresh"]);
+      } catch (e) {
+        noKey = (e as Error).message;
+      }
+      check("and with no key at all it says so", /APP_ENCRYPTION_KEY/.test(noKey), noKey.slice(0, 60));
+      process.env.APP_ENCRYPTION_KEY = keyWas;
+      await reopened2.clear();
+    } finally {
+      delete process.env.APP_ENCRYPTION_KEY;
+    }
   } finally {
     await db.query(`delete from clinics where id = $1`, [clinic.id]);
     await db.end();
