@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import type { PoolClient } from "pg";
-import { requireClinic, can, revokeSessionsIfNoAccess } from "@/lib/auth";
+import { requireClinic, can, hasFullControl, revokeSessionsIfNoAccess, type ClinicAccess } from "@/lib/auth";
+import { maskByFeatures } from "@/lib/features";
 import { createAuthToken } from "@/lib/invites";
 import { sendEmail, renderEmail } from "@/lib/email";
 import { appUrl } from "@/lib/urls";
@@ -13,10 +14,16 @@ import { parseWeeklyHours } from "@/lib/hours";
 import { z } from "zod";
 import {
   CAPABILITIES,
+  accessLevelOf,
+  allCapabilities,
   capabilitiesFor,
+  fitGrant,
+  resolveCapabilities,
   ROLE_DEFAULTS,
   toAccessSetting,
+  withinReach,
   type Capability,
+  type MemberRole,
 } from "@/lib/permissions";
 import { applyPay, payFitsRole, paySchema, syncSalaryBill, type Pay } from "./pay";
 import { memberHistorySql } from "@/lib/member-history";
@@ -48,6 +55,27 @@ const addStaffSchema = z.object({
   */
   pay: paySchema.optional(),
 });
+
+/**
+ * The caller as somebody who gives access, and the clinic's modules as
+ * capabilities: the two things `fitGrant` and `withinReach` need. A member who
+ * is not the owner gives only what they hold, and does not touch anybody who
+ * holds more (lib/permissions, 2026-12-05).
+ */
+function reachOf(access: ClinicAccess) {
+  return {
+    granter: { isOwner: access.isOwner, full: hasFullControl(access), caps: access.caps },
+    licensed: maskByFeatures(allCapabilities(), access.clinic.features),
+  };
+}
+
+/** What a stored membership holds, unmasked, as `withinReach` compares it. */
+function heldBy(raw: Record<string, unknown> | null, role: string) {
+  return {
+    full: accessLevelOf(raw) === "full",
+    caps: resolveCapabilities(raw, { isOwner: false, role: role as MemberRole }),
+  };
+}
 
 /**
  * Invites a staff member. No password is set here — the account cannot sign in
@@ -84,10 +112,20 @@ export async function addStaffAction(
     receptionist set — conversations, calendar, patients, invoices, settings —
     on a screen that had just been left showing nothing ticked.
   */
-  const permissions = toAccessSetting(
-    d.access,
-    capabilitiesFor(d.caps ? (d.caps as Capability[]) : ROLE_DEFAULTS[d.role])
+  /*
+    Only what the person adding them holds, unless that is the owner: a
+    delegated staff manager inviting a second address of their own with full
+    access was the way round every other rule on this screen.
+  */
+  const reach = reachOf(access);
+  const fitted = fitGrant(
+    reach.granter,
+    { level: d.access, caps: capabilitiesFor(d.caps ? (d.caps as Capability[]) : ROLE_DEFAULTS[d.role]) },
+    null,
+    reach.licensed
   );
+  if (!fitted) return { error: "beyond_reach" };
+  const permissions = toAccessSetting(fitted.level, fitted.caps);
 
   /*
     The plan's user limit (lib/plans): a clinic at it cannot gain a member,
@@ -148,11 +186,23 @@ export async function addStaffAction(
 
   return await inClinic(access, async (c) => {
     const dup = await c.query(
-      `select id, active from clinic_members where clinic_id = $1 and user_id = $2`,
+      `select id, active, is_owner, role, permissions from clinic_members where clinic_id = $1 and user_id = $2`,
       [access.clinicId, userId]
     );
     // Already an active member here: the form edited them, it did not add them.
     const alreadyHere = Boolean(dup.rows[0]?.active);
+    /*
+      And so the same rules as editing them. Typing the owner's address, or a
+      senior colleague's, into the invite form would otherwise rewrite their
+      job and their access from somebody who may not open either.
+    */
+    if (dup.rowCount && !access.isOwner) {
+      const row = dup.rows[0] as { is_owner: boolean; role: string; permissions: Record<string, unknown> | null };
+      if (row.is_owner) return { error: "forbidden" };
+      if (alreadyHere && !withinReach(reach.granter, heldBy(row.permissions, row.role), reach.licensed)) {
+        return { error: "beyond_reach" };
+      }
+    }
     let memberId: string;
     if (dup.rowCount) {
       memberId = dup.rows[0].id as string;
@@ -387,13 +437,20 @@ export async function updateMemberAction(
   const result = await inClinic(access, async (c): Promise<{ error?: string }> => {
     const target = (
       await c.query(
-        `select cm.is_owner, cm.user_id, cm.active, cm.role, u.full_name
+        `select cm.is_owner, cm.user_id, cm.active, cm.role, cm.permissions, u.full_name
            from clinic_members cm join users u on u.id = cm.user_id
           where cm.id = $1 and cm.clinic_id = $2`,
         [memberId, access.clinicId]
       )
     ).rows[0] as
-      | { is_owner: boolean; user_id: string; active: boolean; role: string; full_name: string }
+      | {
+          is_owner: boolean;
+          user_id: string;
+          active: boolean;
+          role: string;
+          permissions: Record<string, unknown> | null;
+          full_name: string;
+        }
       | undefined;
     if (!target) return { error: "not_found" };
 
@@ -428,6 +485,20 @@ export async function updateMemberAction(
     }
     if (isSelf && patch.role !== undefined && !access.isOwner) {
       return { error: "forbidden_self" };
+    }
+
+    /*
+      A third: somebody who holds more than the person editing is the owner's
+      to change. Their access, and whether they work here at all. Titles,
+      colours and hours stay anybody's with the staff screen. See `withinReach`.
+    */
+    const reach = reachOf(access);
+    const before = heldBy(target.permissions, target.role);
+    if (
+      (patch.access !== undefined || patch.active !== undefined) &&
+      !withinReach(reach.granter, before, reach.licensed)
+    ) {
+      return { error: "beyond_reach" };
     }
 
     /*
@@ -549,7 +620,15 @@ export async function updateMemberAction(
           (CAPABILITIES as readonly string[]).includes(c)
         )
       );
-      push("permissions", JSON.stringify(toAccessSetting(patch.access.level, caps)));
+      // And no more than the person saving it holds themselves.
+      const fitted = fitGrant(
+        reach.granter,
+        { level: patch.access.level === "full" ? "full" : "custom", caps },
+        before.caps,
+        reach.licensed
+      );
+      if (!fitted) return { error: "beyond_reach" };
+      push("permissions", JSON.stringify(toAccessSetting(fitted.level, fitted.caps)));
     }
     if (workingHours !== undefined)
       push("working_hours", workingHours ? JSON.stringify(workingHours) : null);
@@ -626,17 +705,31 @@ export async function deleteMemberAction(slug: string, memberId: string): Promis
   const result = await inClinic(access, async (c): Promise<{ error?: string }> => {
     const target = (
       await c.query(
-        `select cm.is_owner, cm.user_id, cm.salary_schedule_id, u.full_name, u.email, ${memberHistorySql("cm")} as has_history
+        `select cm.is_owner, cm.user_id, cm.salary_schedule_id, cm.role, cm.permissions, u.full_name, u.email, ${memberHistorySql("cm")} as has_history
            from clinic_members cm join users u on u.id = cm.user_id
           where cm.id = $1 and cm.clinic_id = $2
           for update of cm`,
         [memberId, access.clinicId]
       )
     ).rows[0] as
-      | { is_owner: boolean; user_id: string; salary_schedule_id: string | null; full_name: string; email: string; has_history: boolean }
+      | {
+          is_owner: boolean;
+          user_id: string;
+          salary_schedule_id: string | null;
+          role: string;
+          permissions: Record<string, unknown> | null;
+          full_name: string;
+          email: string;
+          has_history: boolean;
+        }
       | undefined;
     if (!target) return { error: "not_found" };
     if (target.is_owner) return { error: "forbidden" };
+    // Nor somebody who holds more than the person removing them (`withinReach`).
+    const reach = reachOf(access);
+    if (!withinReach(reach.granter, heldBy(target.permissions, target.role), reach.licensed)) {
+      return { error: "beyond_reach" };
+    }
     if (target.has_history) return { error: "has_history" };
 
     // A salary set for them stops; what it already recorded stays in Expenses.

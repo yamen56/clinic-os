@@ -19,7 +19,7 @@ Clinicti support never opens a clinic's data by typing an address. Since migrati
 1. The agent chooses **Open workspace** on the clinic's admin page and writes the reason.
 2. They get a session bound to that one clinic, which ends after 4 hours. The database's row-level security holds it to that clinic.
 3. Everything done during the visit is in the clinic's audit log, marked as support and naming the agent.
-4. The clinic's owners see every visit under **Settings → Support visits**: the reason, the agent, and the patient files opened. Under **Settings → Activity log** they see each action. In HIPAA mode they are alerted when the visit starts.
+4. The clinic's owners see every visit under **Settings → Activity log**, on its Support filter: the reason, the agent, the patient files opened and each action. (A separate Support visits tab was removed on 2026-12-05; its old address opens this filter.) In HIPAA mode they are alerted when the visit starts.
 
 Rules for agents:
 

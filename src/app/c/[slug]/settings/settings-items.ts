@@ -8,7 +8,6 @@ import {
   FileSignature,
   FlaskConical,
   Link2,
-  LifeBuoy,
   ListPlus,
   LockKeyhole,
   type LucideIcon,
@@ -58,7 +57,6 @@ export function settingsItems(
     { href: `${base}/devices`, label: t.devices.tab, icon: MonitorSmartphone, group: "clinic", show: has.devices && caps["settings.clinic"] },
     // What the clinic's subscription includes (lib/plans) — read-only, for anyone in Settings.
     { href: `${base}/plan`, label: t.plans.yourPlan, icon: BadgeCheck, group: "clinic" },
-    { href: `${base}/support-visits`, label: t.supportVisits.tab, icon: LifeBuoy, group: "clinic", show: caps["settings.support_visits"] },
     // HIPAA mode and the sign-in rules that come with it (migration 0132).
     { href: `${base}/security`, label: t.security.tab, icon: LockKeyhole, group: "clinic", show: caps["settings.security"] },
     // The audit log as an owner reads it: sign-ins, files opened, changes, exports, support visits.

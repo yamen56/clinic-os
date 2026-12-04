@@ -39,12 +39,18 @@ How Clinicti decides who can see and change patient information. This follows th
 - Access is per clinic. A person can work at several clinics, with different access at each.
 - Within a clinic, access is a set of **capabilities**, such as `patients`, `invoices`, `patients.export` and `settings.audit` (the full list is in `src/lib/permissions.ts`).
   - Owners and members on full access hold all of them.
-  - Everyone else holds what the owner ticks, starting from their job's defaults.
+  - Everyone else holds what is ticked for them. The editor starts from their job's defaults, or from a starting point for the work they do: doctor, receptionist, assistant or nurse, accountant, practice manager.
+  - The defaults follow one rule: the desk runs the day, the owner sets the terms. No starting point except the practice manager's lets someone change prices or insurer terms, unlink WhatsApp, change the booking page, or cancel an invoice. Nothing written in a doctor's name is in any non-clinical starting point.
+  - The editor shows only switches that do something in that clinic: none for a module the clinic does not have, and Earnings only for doctors.
 - Capabilities that reveal many patients at once are in no job's defaults. An owner must tick them:
   - `patients.export`;
-  - `settings.audit` (the Activity log);
-  - `settings.support_visits`;
+  - `settings.audit` (the Activity log, which also lists Clinicti support visits);
   - `settings.security`.
+- **Who may give access.** The staff screen (`settings.staff`) can be given to someone who is not the owner. That person:
+  - gives only capabilities they hold themselves, and never full access;
+  - cannot change the access of, switch off or remove anyone who holds something they do not.
+
+  The server enforces this on every save and invitation (`fitGrant` and `withinReach` in `src/lib/permissions.ts`), so a hand-crafted request is refused like the screen. `npx tsx scripts/qa-staff-reach.ts` tests both. Only the owner sets pay.
 - Every page and every API route checks its capability on the server. Hiding a button is never the control.
 - Underneath, Postgres row-level security keeps each clinic's rows to that clinic, whatever the application code does. `npm run test:rls` checks every clinic table.
 

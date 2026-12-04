@@ -121,21 +121,23 @@ async function main() {
       )
     ).rows;
 
-  /* ------------------------------------------- the switch, as the resolver reads it */
+  /* ------------------------------------------- no switch of its own any more */
 
-  const { resolveCapabilities } = await import("../src/lib/permissions");
-  const resolve = (raw: Record<string, unknown>) =>
-    resolveCapabilities(raw, { isOwner: false, role: "receptionist" })["settings.support_visits"];
+  /*
+    The Support visits tab and its switch went on 2026-12-05: the Activity log
+    shows the same visits under its Support filter. A map that still names the
+    old switch grants nothing by it.
+  */
+  const { CAPABILITIES, resolveCapabilities } = await import("../src/lib/permissions");
   check(
-    resolve({ level: "custom", caps: { settings: true } }) === false,
-    "a limited member saved before the switch existed does not quietly gain it"
+    !(CAPABILITIES as readonly string[]).includes("settings.support_visits"),
+    "there is no Support visits switch: the Activity log carries the visits"
   );
-  check(resolve({ level: "full", caps: {} }) === true, "full access includes it");
-  check(resolve({}) === false, "a member with no access level set falls back to job defaults, which leave it out");
-  check(
-    resolve({ level: "custom", caps: { "settings.support_visits": true } }) === false,
-    "without Settings the switch grants nothing"
+  const stale = resolveCapabilities(
+    { level: "custom", caps: { settings: true, "settings.support_visits": true } },
+    { isOwner: false, role: "receptionist" }
   );
+  check(stale["settings.audit"] === false, "a map that still names the old switch is not given the Activity log by it");
 
   const browser = await chromium.launch();
   const errors: string[] = [];
@@ -203,48 +205,24 @@ async function main() {
     const ownerPage = await signIn(browser, OWNER);
     ownerPage.on("pageerror", (e) => errors.push(`[owner] ${e.message}`));
     await ownerPage.goto(`${BASE}/c/${A}/settings`);
-    await ownerPage.waitForSelector("nav >> text=Support visits", { timeout: 60000 });
-    ok("the owner has a Support visits tab");
-    await ownerPage.goto(`${BASE}/c/${A}/settings/support-visits`);
+    await ownerPage.waitForSelector("nav >> text=Activity log", { timeout: 60000 });
+    check(!(await seen(ownerPage)).includes("Support visits"), "Settings has no Support visits tab any more");
+    await ownerPage.goto(`${BASE}/c/${A}/settings/support-visits`, { timeout: 120000 });
+    await ownerPage.waitForURL((u) => u.pathname.endsWith("/settings/activity"), { timeout: 60000 }).catch(() => {});
+    check(
+      path(ownerPage) === `/c/${A}/settings/activity` && new URL(ownerPage.url()).searchParams.get("group") === "support",
+      "the old address opens the Activity log on its Support filter"
+    );
     await ownerPage.waitForSelector(`text=${REASON}`, { timeout: 60000 });
-    let ownerText = await seen(ownerPage);
-    check(ownerText.includes("In progress"), "the owner sees the visit, in progress, with its reason");
+    const ownerText = await seen(ownerPage);
+    check(ownerText.includes(REASON), "the owner sees the visit there, with its reason");
     check(ownerText.includes("Rami Visit-Test"), "…and which patient's file was opened");
     check(!ownerText.includes("admin@makan.agency"), "…without the admin's address, which is the agency's business");
 
-    /*
-      Its own switch on the access editor. A member on limited access starts
-      without it — even one who holds Settings — and gets it when the owner
-      ticks it, through the editor the owner actually uses.
-    */
+    // A member with Settings but not the Activity log is not let in by the old address either.
     const staffPage = await signIn(browser, STAFF);
-    await staffPage.goto(`${BASE}/c/${A}/settings`);
-    await staffPage.waitForSelector("nav", { timeout: 60000 });
-    check(!(await seen(staffPage)).includes("Support visits"), "a member with Settings but not the switch has no tab");
-    check(
-      (await land(staffPage, `/c/${A}/settings/support-visits`, (p) => p === `/c/${A}`)) === `/c/${A}`,
-      "…and typing the address sends them away"
-    );
-
-    await ownerPage.goto(`${BASE}/c/${A}/settings/staff`);
-    await ownerPage.waitForLoadState("networkidle");
-    await ownerPage.locator("li", { hasText: "QA Reception" }).getByRole("button", { name: "Edit" }).click();
-    const grant = ownerPage.getByRole("switch", { name: "Support visits" });
-    await grant.waitFor({ timeout: 30000 });
-    check((await grant.getAttribute("aria-checked")) === "false", "the owner's access editor has a Support visits switch, off");
-    await grant.click();
-    await ownerPage.getByRole("button", { name: "Save", exact: true }).click();
-    await ownerPage.waitForSelector("text=Saved", { timeout: 30000 });
-    const stored = (
-      await db.query(`select permissions from clinic_members where user_id = $1`, [staff])
-    ).rows[0].permissions as { caps: Record<string, boolean> };
-    check(stored.caps["settings.support_visits"] === true, "ticking it is saved on the member");
-
-    await staffPage.goto(`${BASE}/c/${A}/settings`);
-    await staffPage.waitForSelector("nav >> text=Support visits", { timeout: 60000 });
-    await staffPage.goto(`${BASE}/c/${A}/settings/support-visits`);
-    await staffPage.waitForSelector(`text=${REASON}`, { timeout: 60000 });
-    ok("once ticked, the member has the tab and reads the visits");
+    const staffLanded = await land(staffPage, `/c/${A}/settings/support-visits`, (p) => !p.endsWith("/support-visits") && !p.endsWith("/settings/activity"));
+    check(!staffLanded.endsWith("/settings/activity") && !staffLanded.endsWith("/support-visits"), `a member without the Activity log is sent away (${staffLanded})`);
     await staffPage.context().close();
 
     /* -------------------------------------------------------------- out */
@@ -263,10 +241,6 @@ async function main() {
     );
     check(!adminText.includes("Rami Visit-Test"), "…but not the patient's name, which only the clinic sees");
 
-    await ownerPage.goto(`${BASE}/c/${A}/settings/support-visits`, { timeout: 120000 });
-    await ownerPage.waitForSelector(`text=${REASON}`, { timeout: 60000 });
-    ownerText = await seen(ownerPage);
-    check(ownerText.includes("Left") && ownerText.includes("Opened 1 patient file"), "the owner sees it ended");
 
     /* ------------------------------------- switching, signing out, expiry */
 
@@ -291,9 +265,6 @@ async function main() {
       (await land(admin2, `/c/${A}`, (p) => p.startsWith("/login"))).startsWith("/login"),
       "a visit past its time no longer opens anything"
     );
-    await ownerPage.goto(`${BASE}/c/${A}/settings/support-visits`, { timeout: 120000 });
-    await ownerPage.waitForSelector("text=QA: left open", { timeout: 60000 });
-    check((await seen(ownerPage)).includes("Timed out"), "the owner sees a visit nobody ended as timed out");
     await db.query(`delete from sessions where support_visit_id = $1`, [leftOpen.id]);
     const swept = (await visits(clinicA)).find((v) => v.id === leftOpen.id);
     check(swept?.end_reason === "expired" && swept?.ended_at, "when the worker sweeps the session, the visit is closed as expired");

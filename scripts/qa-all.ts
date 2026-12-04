@@ -93,6 +93,7 @@ const SUITES = [
   ["pdf: browser released when idle", "scripts/qa-pdf-idle.ts"],
   ["backup: dump and restore", "scripts/qa-backup.ts"],
   ["access: what each member can reach", "scripts/qa-access.ts"],
+  ["staff reach: a delegated manager gives only what they hold", "scripts/qa-staff-reach.ts"],
   ["agency: modules, limited admins, deleting a clinic", "scripts/qa-agency-control.ts"],
   ["load: can one caller take the platform down", "scripts/qa-dos.ts"],
   ["ops: does anybody find out when it breaks", "scripts/qa-ops-alert.ts"],

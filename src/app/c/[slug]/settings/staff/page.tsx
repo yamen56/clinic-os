@@ -4,7 +4,9 @@ import { inClinic } from "@/lib/clinic-api";
 import { seatState } from "@/lib/plan-change";
 import { withSystem } from "@/lib/db";
 import { StaffClient } from "./staff-client";
-import { can } from "@/lib/auth";
+import { can, hasFullControl } from "@/lib/auth";
+import { maskByFeatures } from "@/lib/features";
+import { allCapabilities } from "@/lib/permissions";
 import { memberHistorySql } from "@/lib/member-history";
 
 export default async function StaffSettingsPage({ params }: { params: Promise<{ slug: string }> }) {
@@ -73,6 +75,16 @@ export default async function StaffSettingsPage({ params }: { params: Promise<{ 
       members={JSON.parse(JSON.stringify(rows))}
       selfId={access.memberId}
       viewerIsOwner={access.isOwner}
+      /*
+        What the viewer may give (lib/permissions fitGrant): a member who is not
+        the owner gives only what they hold. And the clinic's modules, so the
+        editor offers no switch for something this clinic does not have.
+      */
+      reach={{
+        full: hasFullControl(access),
+        caps: access.caps,
+        licensed: maskByFeatures(allCapabilities(), access.clinic.features),
+      }}
       currency={access.clinic.currency}
     />
   );

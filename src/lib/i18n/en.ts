@@ -2102,7 +2102,19 @@ export const en = {
     accessAll: "All",
     accessNone: "None",
     accessNeeds: "Needs {what} as well",
-    accessReset: "Reset to this job's defaults",
+    accessStartFrom: "Start from",
+    /* Starting points for the access editor (lib/permissions ACCESS_PRESETS, 2026-12-05). */
+    accessPresets: {
+      doctor: "Doctor",
+      receptionist: "Receptionist",
+      assistant: "Assistant or nurse",
+      accountant: "Accountant",
+      manager: "Practice manager",
+      other: "Diary and patient files only",
+    },
+    accessNotYours: "Only the clinic admin can give this: you don't have it yourself.",
+    accessBeyondReach: "Only the clinic admin can do that: it gives or changes access you don't have yourself.",
+    beyondReachLocked: "{name} has access you don't have, so only the clinic admin can change their access or switch them off.",
     accessSectionsOn: "{n} of {total} sections on",
     ownerAccessLocked: "The clinic admin always has full access.",
     selfAccessLocked: "You can't change your own access.",
@@ -2573,7 +2585,6 @@ export const en = {
     "settings.booking": "Booking links",
     "settings.whatsapp": "Connect and manage WhatsApp",
     "settings.tags": "Patient tags",
-    "settings.support_visits": "Support visits",
     "settings.security": "Security and HIPAA mode",
     "settings.audit": "Activity log",
   },
@@ -2619,8 +2630,6 @@ export const en = {
     "settings.booking": "Create and change the public booking links.",
     "settings.whatsapp": "Link or unlink the clinic's WhatsApp number.",
     "settings.tags": "The tags patients can be labelled with.",
-    "settings.support_visits":
-      "See when the Clinicti team entered the workspace, why, and which patient files they opened.",
     "settings.security":
       "Turn HIPAA mode on or off: emailed sign-in codes, screen lock and the other safeguards for every member.",
     "settings.audit": "See who signed in, opened which patient file, changed records and exported data.",

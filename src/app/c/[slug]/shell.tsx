@@ -656,8 +656,13 @@ export function Shell({
             <InstallApp onDark />
           </div>
           {/* The controls ride on the language row instead, where there is
-              room for all of them and nothing has to be truncated to fit. On
-              the rail they stack, one icon a row. */}
+              room for four of them beside the language and nothing has to be
+              truncated to fit. On the rail they sit two to a row.
+
+              Four is the budget. In HIPAA mode Lock takes the profile
+              shortcut's place: the name row above already opens the same page,
+              and a fifth icon pushed sign-out off the edge of the sidebar
+              (Yamen, 2026-12-05: "what beside it was a little off"). */}
           <div className="mt-2 flex items-center gap-1 px-1 sb-mini:justify-center sb-mini:px-0">
             <span className="sb-mini:hidden">
               <LanguageToggle onDark />
@@ -665,17 +670,19 @@ export function Shell({
             <div className="ms-auto flex items-center gap-0.5 sb-mini:ms-0 sb-mini:grid sb-mini:grid-cols-2 sb-mini:gap-1">
               <ThemeToggle onDark onHint={showTip} onHintEnd={hideTip} />
               {/* Reachable for doctors too, who never see /settings. */}
-              <Link
-                href={`${base}/profile`}
-                className="grid h-8 w-8 place-items-center rounded-ctl text-white/55 transition-colors hover:bg-white/8 hover:text-white sb-mini:hidden"
-                aria-label={t.profile.title}
-                onMouseEnter={(e) => showTip(e, t.profile.title)}
-                onMouseLeave={hideTip}
-                onFocus={(e) => showTip(e, t.profile.title)}
-                onBlur={hideTip}
-              >
-                <UserRound className="h-4.5 w-4.5" strokeWidth={1.75} />
-              </Link>
+              {!hipaaMode && (
+                <Link
+                  href={`${base}/profile`}
+                  className="grid h-8 w-8 place-items-center rounded-ctl text-white/55 transition-colors hover:bg-white/8 hover:text-white sb-mini:hidden"
+                  aria-label={t.profile.title}
+                  onMouseEnter={(e) => showTip(e, t.profile.title)}
+                  onMouseLeave={hideTip}
+                  onFocus={(e) => showTip(e, t.profile.title)}
+                  onBlur={hideTip}
+                >
+                  <UserRound className="h-4.5 w-4.5" strokeWidth={1.75} />
+                </Link>
+              )}
               <Link
                 href={`${base}/notifications`}
                 className={`relative grid h-8 w-8 place-items-center rounded-ctl transition-colors hover:bg-white/8 hover:text-white ${
@@ -713,7 +720,9 @@ export function Shell({
                   <Lock className="h-4.5 w-4.5" strokeWidth={1.75} />
                 </button>
               )}
-              <SignOutForm>
+              {/* With Lock the rail holds five, so sign-out takes the last row
+                  on its own, centred under the pair above it. */}
+              <SignOutForm className={hipaaMode ? "sb-mini:col-span-2 sb-mini:justify-self-center" : undefined}>
                 <button
                   className="grid h-8 w-8 place-items-center rounded-ctl text-white/55 transition-colors hover:bg-white/8 hover:text-white"
                   aria-label={t.auth.signOut}
@@ -982,22 +991,29 @@ export function Shell({
               <PenTool className="h-[18px] w-[18px] shrink-0 text-ink-400" />
               {t.mySignature.title}
             </Link>
+            {/*
+              HIPAA mode's Lock is a row of its own, like the one above. On the
+              last line it was a fourth control beside the language, the theme
+              and sign-out, and "Lock screen" ran into "Sign out" on a phone.
+            */}
+            {hipaaMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  lockScreenNow();
+                }}
+                className="flex w-full touch-manipulation items-center gap-3 rounded-lg px-3 py-2.5 text-start text-sm font-medium text-ink-700 transition-colors duration-140 ease-out hover:bg-sunken active:bg-sunken"
+                data-lock-now-mobile
+              >
+                <Lock className="h-[18px] w-[18px] shrink-0 text-ink-400" />
+                {t.lock.lockNow}
+              </button>
+            )}
             <InstallApp />
             <div className="mt-1 flex items-center justify-between gap-2 border-t border-line px-3 pt-3 pb-1">
               <LanguageToggle />
               <ThemeToggle className="me-auto" />
-              {hipaaMode && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMoreOpen(false);
-                    lockScreenNow();
-                  }}
-                  className="flex touch-manipulation items-center gap-2 py-1.5 text-sm text-ink-500"
-                >
-                  <Lock className="h-4 w-4" /> {t.lock.lockNow}
-                </button>
-              )}
               <SignOutForm>
                 <button className="flex touch-manipulation items-center gap-2 py-1.5 text-sm text-ink-500">
                   <LogOut className="h-4 w-4" /> {t.auth.signOut}

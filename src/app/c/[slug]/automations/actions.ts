@@ -29,6 +29,12 @@ export type { SaveFlowInput, SaveFlowResult } from "@/lib/automation/save";
 
 export async function saveAutomationAction(slug: string, data: unknown): Promise<SaveFlowResult> {
   const access = await requireClinic(slug);
+  /*
+    saveFlow asks the same question. Asked here too so the gate is on the
+    action itself, where scripts/qa-access.ts audits every server action for
+    one (2026-12-05: its last red line).
+  */
+  if (!canEdit(access)) return { error: "forbidden" };
   return saveFlow(access, slug, data);
 }
 

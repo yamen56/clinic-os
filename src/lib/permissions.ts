@@ -183,21 +183,15 @@ export const CAPABILITIES = [
   "settings.whatsapp",
   "settings.tags",
   /*
-    The record of the Clinicti team's visits inside this clinic — who came in,
-    why, and whose files they opened (Settings → Support visits, migration 0067).
+    `settings.support_visits` was here until 2026-12-05: its own tab listing
+    the Clinicti team's visits. The Activity log shows the same visits under
+    its Support filter, with what was done during each, so the tab and its
+    switch went (Yamen: "no need for the support visit tab"). A stored map
+    that still names it is harmless: unknown keys are ignored.
 
-    It shipped as full control only, and this is the switch that lets an owner
-    hand it to one more person — a practice manager, a compliance officer —
-    without handing them the clinic. No inheritance and not in any job's
-    defaults: it names patients, and a capability that did not exist yesterday
-    must never resolve to more access than the rule it replaced.
-  */
-  "settings.support_visits",
-  /*
     HIPAA mode and its sign-in rules (Settings → Security, 2026-12-04), and the
-    clinic's own activity log. Full control only, like support visits: no
-    job's defaults and no inheritance, because both decide or reveal who saw
-    which patient.
+    clinic's own activity log. Full control only: no job's defaults and no
+    inheritance, because both decide or reveal who saw which patient.
   */
   "settings.security",
   "settings.audit",
@@ -253,7 +247,6 @@ const REQUIRES: Partial<Record<Capability, Capability[]>> = {
   "settings.booking": ["settings"],
   "settings.whatsapp": ["settings"],
   "settings.tags": ["settings"],
-  "settings.support_visits": ["settings"],
   "settings.security": ["settings"],
   "settings.audit": ["settings"],
 };
@@ -280,23 +273,51 @@ export function closeRequirements(caps: CapabilityMap): CapabilityMap {
   return enforceRequires({ ...caps });
 }
 
-/** The starting point when an owner switches a member to custom access. */
-export const ROLE_DEFAULTS: Record<MemberRole, Capability[]> = {
-  // A doctor on a revenue share can see what they have earned, and nothing else
-  // about the clinic's money. The screen is empty and harmless for a doctor who
-  // has no arrangement, so it costs nothing to start on.
-  // Reports on its own is "My work": the doctor's own figures, nothing wider.
-  doctor: ["dashboard", "calendar", "patients", "patients.prescriptions", "patients.charts", "documents", "earnings", "stock", "reports"],
+/**
+ * Starting points for the access editor: what a person in each line of work
+ * needs on day one, and nothing they do not (2026-12-05).
+ *
+ * The rule they were cut by: **the desk runs the day, the owner sets the
+ * terms.** Booking, the inbox, files, taking money and working claims are the
+ * day. Prices, what each insurer covers, the clinic's WhatsApp number, the
+ * public booking page, cancelling money already taken and anything written in
+ * a doctor's name are terms, so no starting point but the manager's holds them,
+ * and an owner ticks them for the one person who should.
+ *
+ * Only a starting point. Nothing reads these after the editor has been saved:
+ * a member's own ticks are what count. Three of them are the jobs (doctor,
+ * receptionist, other, which also decide who is bookable); the other three are
+ * people the job list files under "Something else", who used to start with the
+ * same three switches whatever they actually did.
+ */
+export type AccessPreset = "doctor" | "receptionist" | "assistant" | "accountant" | "manager" | "other";
+
+export const ACCESS_PRESETS: Record<AccessPreset, Capability[]> = {
+  /*
+    A doctor on a revenue share can see what they have earned, and nothing else
+    about the clinic's money. Reports on its own is "My work": the doctor's own
+    figures, nothing wider. Documents with sending, because taking a patient's
+    consent before a procedure is the treating doctor's act, not the desk's.
+  */
+  doctor: [
+    "dashboard",
+    "calendar",
+    "patients",
+    "patients.prescriptions",
+    "patients.charts",
+    "documents",
+    "documents.manage",
+    "earnings",
+    "stock",
+    "reports",
+  ],
   receptionist: [
     "dashboard",
     "conversations",
     "calendar",
     "patients",
-    // Bringing a list in is desk work. Taking the whole list out is not, and
-    // stays off until an owner says otherwise — see the note on the resolver.
+    // Bringing a list in is desk work. Taking the whole list out is not.
     "patients.import",
-    // The assistant who types the prescription the doctor dictates.
-    "patients.prescriptions",
     "patients.merge",
     "documents",
     "documents.manage",
@@ -305,33 +326,137 @@ export const ROLE_DEFAULTS: Record<MemberRole, Capability[]> = {
     "invoices",
     // Every invoice, not only today's: off for whoever should see only their day.
     "invoices.history",
-    // Correcting the desk's own mistake. Everything below this line up to
-    // `settings` is what the desk could already do before it had a name.
+    "insurance",
+    "insurance.claims",
+    /*
+      Not here, and each one deliberately:
+
+      - `patients.prescriptions`: it goes out under a doctor's signature. The
+        assistant who types what the doctor dictates starts from Assistant.
+      - `invoices.void`: cancelling money already taken is how a drawer comes up
+        short without anybody noticing. The Activity log records it; the owner
+        decides who may do it.
+      - `invoices.analytics`: the clinic's takings are the owner's number
+        (DECISIONS #73). The desk still sees what it collected today.
+      - `insurance.companies`, `settings.services`: what an insurer covers and
+        what a service costs are prices.
+      - `settings.whatsapp`, `settings.booking`: unlinking the clinic's number
+        stops every reminder, and the booking page is what the public sees.
+    */
+    "settings",
+    "settings.tags",
+  ],
+  /*
+    The assistant or nurse at the chair: records the visit and the chart, types
+    the prescription the doctor dictates, hands the consent form over, takes
+    the stock in. No money and no inbox.
+  */
+  assistant: [
+    "dashboard",
+    "calendar",
+    "patients",
+    "patients.charts",
+    "patients.prescriptions",
+    "documents",
+    "documents.manage",
+    "stock",
+  ],
+  /*
+    The accountant: the money and nothing clinical. No patient files and no
+    diary; an invoice already names the patient it is for. Lands on Invoices.
+  */
+  accountant: [
+    "invoices",
+    "invoices.history",
+    "insurance",
+    "insurance.claims",
+    "expenses",
+    "reports",
+    "invoices.analytics",
+  ],
+  /*
+    The practice manager runs the clinic without being its doctor or its owner:
+    everything but what is written in a doctor's name, taking the whole patient
+    list out, and the two switches that decide or reveal who saw which patient
+    (Security, Activity log). The staff screen is theirs, and since 2026-12-05
+    it lets them give only what they hold themselves (`fitGrant`).
+  */
+  manager: [
+    "dashboard",
+    "conversations",
+    "calendar",
+    "patients",
+    "patients.import",
+    "patients.merge",
+    "patients.categories",
+    "documents",
+    "documents.manage",
+    "documents.void",
+    "stock",
+    "invoices",
+    "invoices.history",
     "invoices.void",
     "insurance",
     "insurance.claims",
     "insurance.companies",
-    /*
-      `invoices.analytics` is deliberately *not* here any more.
-
-      The desk takes the money, so it starts able to raise invoices, settle them
-      and see what a patient owes — all of which it needs. What it no longer
-      starts with is the clinic's own takings: the week against last week, the
-      month, the sum outstanding, the Analytics tab. That is the owner's number,
-      and "an owner who does not want that unticks one box" turned out to be the
-      wrong default, because nobody unticks a box they never knew was ticked.
-
-      The one figure the desk does see is what was collected today, on the
-      invoices screen (Yamen, 2026-11-15): it took that money itself, and has
-      to check its day against the drawer. That needs `invoices` and nothing
-      more.
-
-      Still grantable. An owner who wants their practice manager to see the
-      takings ticks it, once, for that person.
-    */
+    "expenses",
+    "reports",
+    "reports.appointments",
+    "reports.treatments",
+    "invoices.analytics",
+    "reports.team",
+    "reports.messages",
+    "campaigns",
+    "automations",
+    "ai",
     "settings",
-    // The tabs `settings` opened before they were separate switches. Not the
-    // clinic profile and not the staff screen, which never came with it.
+    "settings.clinic",
+    "settings.services",
+    "settings.booking",
+    "settings.whatsapp",
+    "settings.tags",
+    "settings.staff",
+  ],
+  other: ["dashboard", "calendar", "patients"],
+};
+
+/** What picking a job on the invite form ticks. */
+export const ROLE_DEFAULTS: Record<MemberRole, Capability[]> = {
+  doctor: ACCESS_PRESETS.doctor,
+  receptionist: ACCESS_PRESETS.receptionist,
+  other: ACCESS_PRESETS.other,
+};
+
+/*
+  What a row with no access level at all means: one written before the access
+  model existed (0014), or one whose access was never set.
+
+  Frozen at the defaults those rows were written under, and deliberately not
+  ROLE_DEFAULTS. The defaults above are a suggestion for somebody being added
+  today; this is a promise about what people already have. Reading the new
+  suggestion into an old row would take the prescription pad off a legacy
+  receptionist on deploy, which is a change of access nobody asked for.
+*/
+const LEGACY_ROLE_DEFAULTS: Record<MemberRole, Capability[]> = {
+  doctor: ["dashboard", "calendar", "patients", "patients.prescriptions", "patients.charts", "documents", "earnings", "stock", "reports"],
+  receptionist: [
+    "dashboard",
+    "conversations",
+    "calendar",
+    "patients",
+    "patients.import",
+    "patients.prescriptions",
+    "patients.merge",
+    "documents",
+    "documents.manage",
+    "stock",
+    "invoices",
+    "invoices.history",
+    "invoices.void",
+    "insurance",
+    "insurance.claims",
+    "insurance.companies",
+    "settings",
     "settings.services",
     "settings.booking",
     "settings.whatsapp",
@@ -428,7 +553,7 @@ export function resolveCapabilities(
       access has never been set. Fall back to what the job title implies, plus
       the one flag the old shape carried, so an un-migrated row still behaves.
     */
-    caps = capabilitiesFor(ROLE_DEFAULTS[opts.role] ?? []);
+    caps = capabilitiesFor(LEGACY_ROLE_DEFAULTS[opts.role] ?? []);
     if (stored.automations === true) {
       caps.automations = true;
       caps.ai = true;
@@ -701,7 +826,6 @@ export const CAPABILITY_GROUPS: {
       "settings.booking",
       "settings.whatsapp",
       "settings.tags",
-      "settings.support_visits",
       "settings.security",
       "settings.audit",
       "settings.staff",
@@ -732,4 +856,57 @@ export function withSection(caps: CapabilityMap, section: Capability, on: boolea
 /** The prerequisites of a capability that are not held, for saying why a switch is unavailable. */
 export function missingRequirements(caps: CapabilityMap, cap: Capability): Capability[] {
   return (REQUIRES[cap] ?? []).filter((needed) => !caps[needed]);
+}
+
+/**
+ * Who may give what (2026-12-05).
+ *
+ * `settings.staff` can be handed to somebody who is not the owner, and until
+ * this existed that person could give anybody anything: full access to a
+ * colleague, or to a second account of their own invited by email, and with it
+ * Security, the Activity log and the whole patient list, none of which they
+ * held themselves. Two colleagues with the staff screen could also simply
+ * promote each other.
+ *
+ * Now, for anybody who is not the owner or on full access:
+ *
+ *   - they give only what they hold themselves, and never "full";
+ *   - they do not change, switch off or remove somebody who holds more than
+ *     they do. Saving that person's access from a smaller set would strip them,
+ *     which is the same reach used the other way.
+ *
+ * `licensed` is the clinic's modules as a capability map,
+ * `maskByFeatures(allCapabilities(), features)`. A capability whose module the
+ * clinic does not have grants nothing today, so it is neither held nor given:
+ * `fitGrant` carries such keys through from what the member had before.
+ */
+export type Granter = { isOwner: boolean; full: boolean; caps: CapabilityMap };
+
+/** Whether the granter holds everything this access holds, counting only what the clinic's modules make real. */
+export function withinReach(
+  granter: Granter,
+  held: { full: boolean; caps: CapabilityMap },
+  licensed: CapabilityMap
+): boolean {
+  if (granter.isOwner || granter.full) return true;
+  if (held.full) return false;
+  return CAPABILITIES.every((c) => !licensed[c] || !held.caps[c] || granter.caps[c] === true);
+}
+
+/**
+ * The access to store when this granter saves `wanted` for somebody who had
+ * `before` (null for somebody new), or null when it reaches past the granter.
+ */
+export function fitGrant(
+  granter: Granter,
+  wanted: { level: "full" | "custom"; caps: CapabilityMap },
+  before: CapabilityMap | null,
+  licensed: CapabilityMap
+): { level: "full" | "custom"; caps: CapabilityMap } | null {
+  if (granter.isOwner || granter.full) return wanted;
+  const caps = { ...wanted.caps };
+  for (const c of CAPABILITIES) if (!licensed[c]) caps[c] = before?.[c] === true;
+  return withinReach(granter, { full: wanted.level === "full", caps }, licensed)
+    ? { level: wanted.level, caps }
+    : null;
 }

@@ -14,6 +14,7 @@ import { PhotoPicker } from "@/components/photo-picker";
 import { addStaffAction, deleteMemberAction, updateMemberAction } from "./actions";
 import { PayEditor, emptyPay, payDraftOf, payKindsFor, payLine, payOf, type PayDraft } from "./pay-editor";
 import {
+  ACCESS_PRESETS,
   CAPABILITIES,
   CAPABILITY_GROUPS,
   ROLE_DEFAULTS,
@@ -22,9 +23,12 @@ import {
   missingRequirements,
   resolveCapabilities,
   withSection,
+  withinReach,
+  type AccessPreset,
   type Capability,
   type CapabilityArea,
   type CapabilityMap,
+  type Granter,
   type MemberRole,
 } from "@/lib/permissions";
 import {
@@ -95,6 +99,57 @@ const ROLES: MemberRole[] = ["doctor", "receptionist", "other"];
 /** The access editor's headings, in the order a working day meets them. */
 const AREAS: CapabilityArea[] = ["daily", "money", "growth", "admin"];
 
+/** What the viewer may give, and the clinic's modules as capabilities. See `fitGrant` in lib/permissions. */
+type Reach = { full: boolean; caps: CapabilityMap; licensed: CapabilityMap };
+
+/**
+ * Whether a switch does anything for this person in this clinic (2026-12-05).
+ * None for a module the clinic does not have: Products and stock without the
+ * face chart, Booking links without the booking page, the AI agent off the
+ * plans that carry it. And Earnings only for a doctor, the one job a share or
+ * a per-visit fee is paid to; for anybody else the screen never opens.
+ */
+function shownCap(c: Capability, licensed: CapabilityMap, role: MemberRole): boolean {
+  return licensed[c] === true && (c !== "earnings" || role === "doctor");
+}
+
+/** The editor's sections and their actions, without the switches that would do nothing here. */
+function visibleGroups(licensed: CapabilityMap, role: MemberRole) {
+  return CAPABILITY_GROUPS.filter((g) => shownCap(g.section, licensed, role)).map((g) => ({
+    ...g,
+    actions: g.actions.filter((a) => shownCap(a, licensed, role)),
+  }));
+}
+
+/** Whether this viewer may give a capability: everything for the owner and full access, otherwise only what they hold. */
+function mayGive(granter: Granter, licensed: CapabilityMap, c: Capability): boolean {
+  return granter.isOwner || granter.full || !licensed[c] || granter.caps[c] === true;
+}
+
+/**
+ * A starting point ticks only what the editor shows. A hidden switch left on is
+ * access nobody saw being given: Products and stock riding along on a
+ * receptionist in a clinic without the face chart, to wake up the day the face
+ * chart is switched on.
+ */
+function onlyShown(caps: CapabilityMap, licensed: CapabilityMap, role: MemberRole): CapabilityMap {
+  const out = { ...caps };
+  for (const c of CAPABILITIES) if (!shownCap(c, licensed, role)) out[c] = false;
+  return out;
+}
+
+/** Takes off whatever this viewer may not give, so the screen never offers a save the server refuses. */
+function clipTo(granter: Granter, licensed: CapabilityMap, caps: CapabilityMap): CapabilityMap {
+  if (granter.isOwner || granter.full) return caps;
+  const out = { ...caps };
+  for (const c of CAPABILITIES) if (!mayGive(granter, licensed, c)) out[c] = false;
+  return out;
+}
+
+/** The starting points, the job's own first. */
+const PRESET_ORDER: AccessPreset[] = ["doctor", "receptionist", "assistant", "accountant", "manager", "other"];
+const presetsFor = (role: MemberRole): AccessPreset[] => [role, ...PRESET_ORDER.filter((p) => p !== role)];
+
 /** The same marks the sidebar uses, so a switch is recognisably the screen it opens. */
 const SECTION_ICONS: Partial<Record<Capability, React.ComponentType<{ className?: string; strokeWidth?: number }>>> = {
   dashboard: LayoutDashboard,
@@ -119,6 +174,7 @@ export function StaffClient({
   members,
   selfId,
   viewerIsOwner,
+  reach,
   currency,
 }: {
   slug: string;
@@ -127,10 +183,16 @@ export function StaffClient({
   members: Member[];
   selfId: string | null;
   viewerIsOwner: boolean;
+  reach: Reach;
   currency: string;
 }) {
   const { t, locale } = useI18n();
   const { toast } = useToast();
+  const granter: Granter = { isOwner: viewerIsOwner, full: reach.full, caps: reach.caps };
+  const startCaps = (role: MemberRole) =>
+    clipTo(granter, reach.licensed, onlyShown(capabilitiesFor(ROLE_DEFAULTS[role]), reach.licensed, role));
+  /** The server's refusals as a sentence. `beyond_reach`: giving or touching access the viewer does not hold. */
+  const errorText = (e: string) => (e === "beyond_reach" ? t.staff.accessBeyondReach : t.common.genericError);
   const [addOpen, setAddOpen] = useState(false);
   const [inviteLink, setInviteLink] = useState<string | null>(null);
   const [editing, setEditing] = useState<Member | null>(null);
@@ -161,7 +223,7 @@ export function StaffClient({
     email: "",
     role: "receptionist",
     access: "custom",
-    caps: capabilitiesFor(ROLE_DEFAULTS.receptionist),
+    caps: startCaps("receptionist"),
     title: "",
     specialty: "",
     color: "#0b1220",
@@ -177,7 +239,7 @@ export function StaffClient({
       email: "",
       role: "receptionist",
       access: "custom",
-      caps: capabilitiesFor(ROLE_DEFAULTS.receptionist),
+      caps: startCaps("receptionist"),
       title: "",
       specialty: "",
       color: "#0b1220",
@@ -211,8 +273,9 @@ export function StaffClient({
     const level = accessLevelOf(m.permissions);
     if (level === "full") return t.staff.fullAccess;
     const caps = resolveCapabilities(m.permissions, { isOwner: false, role: m.role });
-    const on = CAPABILITY_GROUPS.filter((g) => caps[g.section]).length;
-    return t.staff.partialAccess.replace("{n}", String(on)).replace("{total}", String(CAPABILITY_GROUPS.length));
+    const groups = visibleGroups(reach.licensed, m.role);
+    const on = groups.filter((g) => caps[g.section]).length;
+    return t.staff.partialAccess.replace("{n}", String(on)).replace("{total}", String(groups.length));
   };
 
   return (
@@ -322,7 +385,7 @@ export function StaffClient({
                           setRowBusy(m.id);
                           const r = await updateMemberAction(slug, m.id, { active: true });
                           setRowBusy(null);
-                          if (r.error) toast(t.common.genericError, "error");
+                          if (r.error) toast(errorText(r.error), "error");
                           else toast(t.common.saved);
                         }}
                         data-staff-reactivate={m.id}
@@ -364,7 +427,7 @@ export function StaffClient({
           const r = await deleteMemberAction(slug, who.id);
           setRowBusy(null);
           setDeleting(null);
-          if (r.error) toast(r.error === "has_history" ? t.staff.hasHistory : t.common.genericError, "error");
+          if (r.error) toast(r.error === "has_history" ? t.staff.hasHistory : errorText(r.error), "error");
           else toast(t.staff.deleted);
         }}
       />
@@ -400,7 +463,7 @@ export function StaffClient({
                     : role === "doctor" && form.pay.kind === "none"
                       ? { ...form.pay, kind: "percent" as const }
                       : form.pay;
-                  setForm({ ...form, role, caps: capabilitiesFor(ROLE_DEFAULTS[role]), pay });
+                  setForm({ ...form, role, caps: startCaps(role), pay });
                 }}
               >
                 {ROLES.map((r) => (
@@ -461,6 +524,8 @@ export function StaffClient({
             level={form.access}
             caps={form.caps}
             role={form.role}
+            granter={granter}
+            licensed={reach.licensed}
             onLevel={(access) => setForm((f) => ({ ...f, access }))}
             onCaps={(caps) => setForm((f) => ({ ...f, caps }))}
           />
@@ -491,7 +556,7 @@ export function StaffClient({
                     toast(
                       r.error === "member_limit" && seats?.limit != null
                         ? t.plans.seatsFull.replace("{limit}", String(seats.limit))
-                        : t.common.genericError,
+                        : errorText(r.error),
                       "error"
                     );
                     return;
@@ -563,6 +628,8 @@ export function StaffClient({
             member={editing}
             isSelf={editing.id === selfId}
             viewerIsOwner={viewerIsOwner}
+            granter={granter}
+            licensed={reach.licensed}
             onDone={() => {
               setEditing(null);
             }}
@@ -586,18 +653,29 @@ function AccessEditor({
   level,
   caps,
   role,
+  granter,
+  licensed,
   onLevel,
   onCaps,
 }: {
   level: "full" | "custom";
   caps: CapabilityMap;
-  /** The job, so the owner can go back to what it starts with. */
+  /** The job: which starting point comes first, and whether Earnings means anything. */
   role: MemberRole;
+  /** Who is editing: somebody who is not the owner gives only what they hold. */
+  granter: Granter;
+  /** The clinic's modules as capabilities: a switch for a module it does not have is not shown. */
+  licensed: CapabilityMap;
   onLevel: (level: "full" | "custom") => void;
   onCaps: (caps: CapabilityMap) => void;
 }) {
   const { t } = useI18n();
-  const sectionsOn = CAPABILITY_GROUPS.filter((g) => caps[g.section]).length;
+  const groups = visibleGroups(licensed, role);
+  const sectionsOn = groups.filter((g) => caps[g.section]).length;
+  const can = (c: Capability) => mayGive(granter, licensed, c);
+  const clip = (m: CapabilityMap) => clipTo(granter, licensed, m);
+  /* Full access gives everything, including what ships later, so only somebody who has it may give it. */
+  const mayGiveFull = granter.isOwner || granter.full;
 
   /** An action's own prerequisites beyond the section it sits under, said as a name. */
   const blockedBy = (cap: Capability, section: Capability) =>
@@ -605,7 +683,7 @@ function AccessEditor({
 
   const setActions = (actions: Capability[], on: boolean) => {
     const next = { ...caps };
-    for (const a of actions) next[a] = on && missingRequirements(next, a).length === 0;
+    for (const a of actions) next[a] = on && can(a) && missingRequirements(next, a).length === 0;
     onCaps(next);
   };
 
@@ -634,8 +712,10 @@ function AccessEditor({
               type="button"
               role="radio"
               aria-checked={level === lv}
+              disabled={lv === "full" && !mayGiveFull && level !== "full"}
+              title={lv === "full" && !mayGiveFull ? t.staff.accessNotYours : undefined}
               onClick={() => onLevel(lv)}
-              className={`touch-manipulation rounded-full px-3.5 py-1.5 text-[0.8125rem] font-semibold transition-colors duration-140 ease-out ${
+              className={`touch-manipulation rounded-full px-3.5 py-1.5 text-[0.8125rem] font-semibold transition-colors duration-140 ease-out disabled:cursor-not-allowed disabled:opacity-45 ${
                 level === lv ? "bg-segment text-ink-900 shadow-card" : "text-ink-500 hover:text-ink-700"
               }`}
             >
@@ -655,28 +735,47 @@ function AccessEditor({
               <span className="rounded-full bg-brand-50 px-2.5 py-1 text-[0.75rem] font-semibold text-brand-700 ring-1 ring-brand-100 tnum">
                 {t.staff.accessSectionsOn
                   .replace("{n}", String(sectionsOn))
-                  .replace("{total}", String(CAPABILITY_GROUPS.length))}
+                  .replace("{total}", String(groups.length))}
               </span>
-              <button
-                type="button"
-                onClick={() => onCaps(capabilitiesFor(ROLE_DEFAULTS[role]))}
-                className="inline-flex touch-manipulation items-center gap-1 rounded-full px-2 py-1 text-[0.75rem] font-medium text-ink-500 transition-colors hover:bg-ink-900/5 hover:text-ink-900"
+              {/*
+                Starting points for the work people actually do (lib/permissions
+                ACCESS_PRESETS), the job's own first. One menu rather than a row
+                of buttons, and it only ticks: the switches below stay the
+                answer. Replaced "Reset to this job's defaults", which knew only
+                three jobs and filed an assistant, an accountant and a manager
+                alike under "Other" (2026-12-05).
+              */}
+              <select
+                value=""
+                aria-label={t.staff.accessStartFrom}
+                onChange={(e) => {
+                  const p = e.target.value as AccessPreset;
+                  if (p) onCaps(clip(onlyShown(capabilitiesFor(ACCESS_PRESETS[p]), licensed, role)));
+                }}
+                className="select-chevron h-8 touch-manipulation appearance-none rounded-full border border-line bg-surface pe-7 ps-3 text-[0.75rem] font-medium text-ink-700 transition-colors hover:border-line-strong"
+                data-access-start-from
               >
-                <RotateCcw className="h-3.5 w-3.5" />
-                {t.staff.accessReset}
-              </button>
+                <option value="">{t.staff.accessStartFrom}…</option>
+                {presetsFor(role).map((p) => (
+                  <option key={p} value={p}>
+                    {t.staff.accessPresets[p]}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
-          {AREAS.map((area) => (
+          {AREAS.filter((area) => groups.some((g) => g.area === area)).map((area) => (
             <section key={area}>
               <h4 className="mb-2 px-1 text-[length:max(11px,0.6875rem)] font-semibold uppercase tracking-wide text-ink-400">
                 {t.staff.accessAreas[area]}
               </h4>
               <div className="grid gap-2">
-                {CAPABILITY_GROUPS.filter((g) => g.area === area).map(({ section, actions }) => {
+                {groups.filter((g) => g.area === area).map(({ section, actions }) => {
                   const Icon = SECTION_ICONS[section] ?? Settings;
                   const on = caps[section];
+                  // Off and not the editor's to give: shown, so the screen is the same for everybody, but not switchable.
+                  const locked = !on && !can(section);
                   const granted = actions.filter((a) => caps[a]).length;
                   return (
                     <div
@@ -685,7 +784,7 @@ function AccessEditor({
                         on ? "border-brand-200 bg-brand-50/50" : "border-line"
                       }`}
                     >
-                      <label className="flex cursor-pointer items-start gap-3 px-3 py-2.5">
+                      <label className={`flex items-start gap-3 px-3 py-2.5 ${locked ? "opacity-60" : "cursor-pointer"}`}>
                         <span
                           className={`mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg transition-colors duration-140 ease-out ${
                             on ? "bg-brand-600 text-on-brand" : "bg-sunken text-ink-500"
@@ -705,14 +804,15 @@ function AccessEditor({
                             )}
                           </span>
                           <span className="mt-0.5 block text-[0.75rem] leading-snug text-ink-500">
-                            {t.capsHelp[section]}
+                            {locked ? t.staff.accessNotYours : t.capsHelp[section]}
                           </span>
                         </span>
                         <span className="mt-1.5 shrink-0">
                           <Toggle
                             checked={on}
+                            disabled={locked}
                             label={t.caps[section]}
-                            onChange={(v) => onCaps(withSection(caps, section, v))}
+                            onChange={(v) => onCaps(clip(withSection(caps, section, v)))}
                           />
                         </span>
                       </label>
@@ -743,28 +843,31 @@ function AccessEditor({
                           <ul className="grid gap-0.5">
                             {actions.map((a) => {
                               const missing = blockedBy(a, section);
+                              const notMine = !caps[a] && !can(a);
                               return (
                                 <li key={a}>
                                   <label
                                     className={`flex items-start gap-3 rounded-lg px-2 py-1.5 ${
-                                      missing.length ? "opacity-60" : "cursor-pointer hover:bg-surface"
+                                      missing.length || notMine ? "opacity-60" : "cursor-pointer hover:bg-surface"
                                     }`}
                                   >
                                     <span className="min-w-0 flex-1">
                                       <span className="block text-[0.8125rem] font-medium text-ink-900">{t.caps[a]}</span>
                                       <span className="block text-[length:max(11px,0.71875rem)] leading-snug text-ink-500">
-                                        {missing.length
-                                          ? t.staff.accessNeeds.replace(
-                                              "{what}",
-                                              missing.map((m) => t.caps[m]).join(" · ")
-                                            )
-                                          : t.capsHelp[a]}
+                                        {notMine
+                                          ? t.staff.accessNotYours
+                                          : missing.length
+                                            ? t.staff.accessNeeds.replace(
+                                                "{what}",
+                                                missing.map((m) => t.caps[m]).join(" · ")
+                                              )
+                                            : t.capsHelp[a]}
                                       </span>
                                     </span>
                                     <span className="mt-1 shrink-0">
                                       <Toggle
                                         checked={caps[a]}
-                                        disabled={missing.length > 0}
+                                        disabled={missing.length > 0 || notMine}
                                         label={t.caps[a]}
                                         onChange={(v) => onCaps({ ...caps, [a]: v })}
                                       />
@@ -800,6 +903,8 @@ function EditMember({
   member,
   isSelf,
   viewerIsOwner,
+  granter,
+  licensed,
   onDone,
   currency,
 }: {
@@ -807,6 +912,8 @@ function EditMember({
   member: Member;
   isSelf: boolean;
   viewerIsOwner: boolean;
+  granter: Granter;
+  licensed: CapabilityMap;
   onDone: () => void;
   currency: string;
 }) {
@@ -834,7 +941,20 @@ function EditMember({
   // The owner's access is not editable and neither is your own — the server
   // refuses both, and a form that lets you set something it will reject is
   // worse than one that says why.
-  const accessLocked = member.is_owner || isSelf;
+  //
+  // Nor somebody who holds more than you do: their access, and whether they
+  // work here, are the owner's to change (lib/permissions withinReach).
+  const beyond =
+    !member.is_owner &&
+    !withinReach(
+      granter,
+      {
+        full: accessLevelOf(member.permissions) === "full",
+        caps: resolveCapabilities(member.permissions, { isOwner: false, role: member.role }),
+      },
+      licensed
+    );
+  const accessLocked = member.is_owner || isSelf || beyond;
   // Your own name is always yours to change, even from this screen.
   const nameLocked = member.shared_account && !isSelf;
 
@@ -966,10 +1086,22 @@ function EditMember({
 
       {accessLocked ? (
         <p className="rounded-lg border border-line bg-sunken px-4 py-3 text-[0.75rem] leading-relaxed text-ink-500">
-          {member.is_owner ? t.staff.ownerAccessLocked : t.staff.selfAccessLocked}
+          {member.is_owner
+            ? t.staff.ownerAccessLocked
+            : isSelf
+              ? t.staff.selfAccessLocked
+              : t.staff.beyondReachLocked.replace("{name}", member.full_name)}
         </p>
       ) : (
-        <AccessEditor level={level} caps={caps} role={m.role} onLevel={setLevel} onCaps={setCaps} />
+        <AccessEditor
+          level={level}
+          caps={caps}
+          role={m.role}
+          granter={granter}
+          licensed={licensed}
+          onLevel={setLevel}
+          onCaps={setCaps}
+        />
       )}
 
       {m.role === "doctor" && (
@@ -995,7 +1127,7 @@ function EditMember({
       )}
 
       <div className="flex items-center justify-between gap-2">
-        {!isSelf && !member.is_owner ? (
+        {!isSelf && !member.is_owner && !beyond ? (
           <Button
             variant={m.active ? "danger" : "outline"}
             onClick={() =>
@@ -1047,7 +1179,9 @@ function EditMember({
                       ? t.profile.nameTooShort
                       : r.error === "invalid_hours"
                         ? t.hours.invalid
-                        : t.common.genericError,
+                        : r.error === "beyond_reach"
+                          ? t.staff.accessBeyondReach
+                          : t.common.genericError,
                   "error"
                 );
                 return;

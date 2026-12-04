@@ -36,6 +36,7 @@ Likelihood and impact are Low, Medium or High. "Residual" is what is left after 
 | 18 | Database traffic intercepted | Low | TLS to the database. The certificate is not yet verified (`rejectUnauthorized: false`), because the managed proxy's chain is not pinned. | Low. To do: move to Railway's private network, or verify with `PGSSL_CA`. |
 | 19 | Vendor account takeover (Railway, Cloudflare, GitHub, Resend) | High | Two-factor sign-in on every vendor account. Keys rotated after the 2026-10-21 Railway incident. | Medium, until 2FA is confirmed on every account. |
 | 20 | Phone numbers in logs | Low | Worker logs mask phone numbers (`maskPhone`). | Low |
+| 21 | A member given the staff screen grants themselves more (found 2026-12-05) | High | Someone who is not the owner gives only what they hold, never full access, and cannot change, switch off or remove anyone who holds more. Enforced on the server for every save and invitation, and tested by `scripts/qa-staff-reach.ts`. Pay stays the owner's alone. | Low |
 
 ## Open actions
 
