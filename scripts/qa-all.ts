@@ -102,6 +102,7 @@ const SUITES = [
   ["HIPAA mode: the lock screen, PIN unlock, 12-hour sign-out", "scripts/qa-idle-lock.ts"],
   ["HIPAA mode: private push and WhatsApp, no-store files, expiring links, owner alerts", "scripts/qa-hipaa-mode.ts"],
   ["the Activity log: who opened what, by kind, person and patient; its export", "scripts/qa-activity-log.ts"],
+  ["integrity: note and visit-record history append-only, the deleted-file bin", "scripts/qa-integrity.ts"],
   // Both shipped without being registered, so neither had ever run in CI.
   ["sign-in: Google, and every way it says no", "scripts/qa-google-signin.ts"],
   ["sign-in: Apple, and every way it says no", "scripts/qa-apple-signin.ts"],

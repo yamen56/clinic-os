@@ -214,6 +214,40 @@ Your data is safe."), and the AI agent refuses to answer for suspended clinics.
   to the person, not the job. (The per-membership `color` stays per-clinic; it tints their
   appointments on that clinic's calendar.)
 
+### Security, and HIPAA mode (2026-12-04)
+
+Built to HIPAA security standards; never "HIPAA compliant" (no BAAs). The policies are in
+`docs/security/`, and `docs/security/README.md` holds the approved wording.
+
+**Every clinic:**
+
+- **The audit log** is append-only in the database (0131).
+  - Every row carries the IP, the browser and the patient.
+  - It records failed sign-ins, sign-outs, resets, and opening invoices, voice notes and chats.
+- **Sessions** end at once when a member's last access is taken away.
+- **Live streams** re-check access every 5 minutes.
+- **Backups** are sealed with `BACKUP_ENCRYPTION_KEY` (`*.sql.gz.enc`). WhatsApp login keys are sealed with `APP_ENCRYPTION_KEY`.
+- **Record history** for notes and visit records is append-only. A visit record's author can still fold edits into their open version within the 10-minute sitting (0134).
+- **Deleted patient files** wait 30 days in `patient_files_bin` with their bytes. Restore from the Activity log; the worker's `purgeFileBin` deletes them after that (0134).
+- **Settings → Activity log** (`settings.audit`, every owner):
+  - the audit log in words, filtered by person, kind, patient and dates;
+  - a patient's Recent activity links to it;
+  - export needs the password again.
+
+**HIPAA mode** (Settings → Security, `settings.security`, 0132–0133):
+
+- **Sign-in:** an emailed code at sign-in, with trusted devices for 30 days.
+- **Lock screen:** after 5–60 minutes unused, opened with a PIN, the password or a code. Signed out after 12 hours.
+- **Notifications:** generic push and staff WhatsApp alerts.
+- **WhatsApp to patients:** no service, treatment, tooth, medicines or diagnosis.
+- **Browser copies:** files, PDFs and audio are sent no-store.
+- **Patient links:** visit links last 30 days; settled invoice and receipt links last 90 days.
+- **Passwords:** at least 12 characters.
+- **Off:** browser dictation and the AI receptionist.
+- **Owner alerts:** a full export, a support visit, a lockout, and more than 100 patients opened in an hour.
+
+Details: `docs/security/hipaa-mode.md`.
+
 ---
 
 ## 4. Patients
@@ -2642,7 +2676,8 @@ Plus focused suites: `qa-access`, `qa-automation-coverage`, `qa-backup`, `qa-boo
 `qa-esign-browser`, `qa-finance`, `qa-first-message`, `qa-import-digest`, `qa-mobile`,
 `qa-mobile-width`, `qa-tablet`,
 `qa-einvoicing`, `qa-payments`, `qa-pdf-idle`, `qa-photos`, `qa-waitlist-insurance`,
-`qa-national-id`, `qa-insurance-desk`.
+`qa-national-id`, `qa-insurance-desk`, and for security `qa-hardening`, `qa-mfa`,
+`qa-idle-lock`, `qa-hipaa-mode`, `qa-activity-log`, `qa-integrity`, `test:rls`.
 
 `qa-mobile-width` and `qa-tablet` walk **one shared route list** (`scripts/lib-layout.ts`)
 and ask two questions of every screen: does the document scroll sideways, and does anything
@@ -2688,6 +2723,15 @@ Two things run against local doubles because both need credentials the dev envir
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Web push |
 | `NEXT_PUBLIC_VAPID_PUBLIC_KEY` | Same public key, exposed to the browser |
 | `BACKUP_KEEP` | Backups retained (default 14) |
+| `BACKUP_KEEP_MONTHLY` | Monthly backups retained (default 12) |
+| `BACKUP_ENCRYPTION_KEY` | Seals every backup with AES-256-GCM (`*.sql.gz.enc`). **Worker, and wherever a restore runs.** Unset, backups are plain and an ops alert says so. Lose it and the backups are unreadable: keep offline copies |
+| `BACKUP_ENCRYPTION_KEY_PREVIOUS` | The key before a rotation, so older archives still open |
+| `BACKUP_S3_BUCKET` (and `BACKUP_S3_*`) | A separate bucket and credentials for backups, so one leaked key cannot reach both the files and the backups |
+| `ADMIN_MFA` | `1` asks agency admins for the emailed code outside production too (always on in production) |
+| `OPS_ALERT_EMAIL` | Where operations alerts go (stale or unencrypted backups, email unconfigured, failing jobs) |
+| `SESSION_IDLE_DAYS` | Days unused before a session ends (default 7) |
+| `REAUTH_WINDOW_MINUTES` | How long a re-entered password counts (default 10) |
+| `SUPPORT_VISIT_HOURS` | How long a support visit lasts (default 4) |
 
 ---
 

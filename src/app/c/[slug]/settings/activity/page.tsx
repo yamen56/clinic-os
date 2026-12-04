@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ScrollText } from "lucide-react";
 import { guardCap } from "@/lib/guard";
+import { can } from "@/lib/auth";
 import { withSystem } from "@/lib/db";
 import { dictForClinic, getLocale } from "@/lib/i18n";
 import {
@@ -16,6 +17,7 @@ import { EmptyState } from "@/components/ui/misc";
 import { ExportMenu } from "@/components/export-menu";
 import { buttonClass } from "@/components/ui/button-class";
 import { ActivityFilterBar } from "./filter-bar";
+import { RestoreFileButton } from "./restore-button";
 
 /**
  * Settings → Activity log (HIPAA work, Phase 6): who signed in, whose file
@@ -78,6 +80,7 @@ export default async function ActivityLogPage({
         : L.fallback[l.key];
   };
   const last = rows[rows.length - 1];
+  const canRestore = can(access, "patients");
 
   return (
     <Card>
@@ -126,6 +129,12 @@ export default async function ActivityLogPage({
                   </p>
                 </div>
                 <div className="text-[0.75rem] text-ink-400 @xl:text-end">
+                  {/* A deleted file still in its 30 days (0134): the owner's undo. */}
+                  {r.restorableFileId && canRestore && (
+                    <div className="mb-1.5">
+                      <RestoreFileButton slug={slug} fileId={r.restorableFileId} />
+                    </div>
+                  )}
                   <p className="tnum">{fmt.format(new Date(r.at))}</p>
                   {(r.ip || r.device) && (
                     <p className="tnum" dir="ltr">

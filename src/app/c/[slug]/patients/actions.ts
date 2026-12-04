@@ -3,11 +3,11 @@
 import { revalidatePath } from "next/cache";
 import { AuthError, can, requireClinic } from "@/lib/auth";
 import { inClinic } from "@/lib/clinic-api";
+import { withSystem } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { checkNationalId, findOrCreatePatient, nationalIdOf } from "@/lib/patients";
 import type { PoolClient } from "pg";
 import { normalizePhone } from "@/lib/phone";
-import { deleteFiles } from "@/lib/storage";
 import { storedPaths } from "@/lib/imaging/ingest";
 import { emitTrigger } from "@/lib/triggers";
 import { asReferral, cleanReferralNote } from "@/lib/referral";
@@ -468,16 +468,33 @@ export async function deleteNoteCategoryAction(
   saveNoteVersion, which keeps what the note said before — see lib/notes.ts.
 */
 
+/**
+ * Deleting a patient's file moves it to the bin (migration 0134): the row is
+ * kept whole and its bytes stay in storage for 30 days, so an owner can put it
+ * back from the Activity log. The worker removes both after that
+ * (worker/file-bin.ts). To the person deleting it, it is gone.
+ */
 export async function deletePatientFileAction(slug: string, fileId: string) {
   const access = await requireClinic(slug);
   if (!can(access, "patients")) return;
   await inClinic(access, async (c) => {
-    const r = await c.query(
-      `delete from patient_files where id = $1 and clinic_id = $2 returning storage_path, dicom`,
-      [fileId, access.clinicId]
+    const r = await c.query<{ patient_id: string; file_name: string; storage_path: string; dicom: unknown }>(
+      `with gone as (delete from patient_files where id = $1 and clinic_id = $2 returning *),
+            kept as (
+              insert into patient_files_bin (file_id, clinic_id, patient_id, file_name, row, deleted_by)
+              select g.id, g.clinic_id, g.patient_id, g.file_name, to_jsonb(g), $3 from gone g
+              on conflict (file_id) do nothing
+            )
+       select patient_id, file_name, storage_path, dicom from gone`,
+      [fileId, access.clinicId, access.session.user.id]
     );
-    // A DICOM file is its preview and every original behind it.
-    if (r.rowCount) await deleteFiles(storedPaths(r.rows[0]));
+    const row = r.rows[0];
+    if (!row) return;
+    // A DICOM file is its preview and every original behind it: the purge needs them all.
+    await c.query(`update patient_files_bin set paths = $2 where file_id = $1`, [
+      fileId,
+      storedPaths(row as Parameters<typeof storedPaths>[0]),
+    ]);
     await audit(c, {
       clinicId: access.clinicId,
       userId: access.session.user.id,
@@ -485,8 +502,70 @@ export async function deletePatientFileAction(slug: string, fileId: string) {
       action: "patient.file.delete",
       entity: "patient_file",
       entityId: fileId,
+      detail: { patientId: row.patient_id, name: row.file_name },
     });
   });
+}
+
+/**
+ * Puts a deleted file back where it was, from the bin (0134), within its 30
+ * days. Behind the Activity log's capability and the patients one: it is the
+ * owner's undo, not the desk's.
+ *
+ * Read and written with the system role, every statement naming the clinic:
+ * the row's links (who uploaded it, its device, its appointment, the file it
+ * was edited from) are checked against tables the clinic role cannot read
+ * whole, and any that no longer exist come back empty rather than failing.
+ */
+export async function restorePatientFileAction(
+  slug: string,
+  fileId: string
+): Promise<{ ok: true } | { error: "gone" | "patient_gone" | "forbidden" }> {
+  const access = await requireClinic(slug);
+  if (!can(access, "settings.audit") || !can(access, "patients")) return { error: "forbidden" };
+  const res = await withSystem(async (c) => {
+    const bin = (
+      await c.query<{ patient_id: string; file_name: string; patient_ok: boolean }>(
+        `select b.patient_id, b.file_name,
+                exists (select 1 from patients p where p.id = b.patient_id and p.clinic_id = b.clinic_id) as patient_ok
+           from patient_files_bin b
+          where b.file_id = $1 and b.clinic_id = $2
+          for update`,
+        [fileId, access.clinicId]
+      )
+    ).rows[0];
+    if (!bin) return { ok: false as const, error: "gone" as const };
+    if (!bin.patient_ok) return { ok: false as const, error: "patient_gone" as const };
+    await c.query(
+      `with b as (delete from patient_files_bin where file_id = $1 and clinic_id = $2 returning row)
+       insert into patient_files
+       select (jsonb_populate_record(
+                 null::patient_files,
+                 b.row || jsonb_build_object(
+                   'uploaded_by', (select u.id from users u where u.id = (b.row->>'uploaded_by')::uuid),
+                   'device_id', (select d.id from clinic_devices d where d.id = (b.row->>'device_id')::uuid and d.clinic_id = $2),
+                   'appointment_id', (select a.id from appointments a where a.id = (b.row->>'appointment_id')::uuid and a.clinic_id = $2),
+                   'edited_from', (select f.id from patient_files f where f.id = (b.row->>'edited_from')::uuid and f.clinic_id = $2)
+                 )
+               )).*
+         from b`,
+      [fileId, access.clinicId]
+    );
+    await audit(c, {
+      clinicId: access.clinicId,
+      userId: access.session.user.id,
+      impersonatedBy: access.session.impersonatedBy,
+      action: "patient.file.restore",
+      entity: "patient_file",
+      entityId: fileId,
+      detail: { patientId: bin.patient_id, name: bin.file_name },
+    });
+    return { ok: true as const, patientId: bin.patient_id };
+  });
+  if (!res.ok) return { error: res.error };
+  revalidatePath(`/c/${slug}/settings/activity`);
+  revalidatePath(`/c/${slug}/patients/${res.patientId}`);
+  return { ok: true };
 }
 
 export async function setPatientStatusAction(

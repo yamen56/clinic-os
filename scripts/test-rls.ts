@@ -381,6 +381,12 @@ async function buildFixture(su: Client, tag: string, seq: number): Promise<Fixtu
      values ($1, $2, 'sick_leave', $5, $3, 'Dr RLS', $4, current_date, 2) returning id`,
     [clinic, patient, member, user, seq]
   );
+  // A deleted file waiting in the bin (0134).
+  await q(
+    `insert into patient_files_bin (file_id, clinic_id, patient_id, file_name, row, deleted_by)
+     values (gen_random_uuid(), $1, $2, 'xray.png', '{}'::jsonb, $3) returning file_id as id`,
+    [clinic, patient, user]
+  );
   await q(
     `insert into medications (clinic_id, name, use_count) values ($1, $2, 1) returning id`,
     [clinic, `Amoxicillin ${tag}`]

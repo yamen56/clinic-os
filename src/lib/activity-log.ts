@@ -178,8 +178,10 @@ export type ActivityRow = {
   patientName: string | null;
   ip: string | null;
   device: string | null;
-  /** A little of the row's detail worth reading: a support visit's reason, an export's count. */
+  /** A little of the row's detail worth reading: a support visit's reason, an export's count, a file's name. */
   note: string | null;
+  /** A deleted file still in the bin (0134): its id, for Restore. */
+  restorableFileId: string | null;
 };
 
 /**
@@ -233,7 +235,7 @@ export async function loadActivity(
     conds.push(`(a.created_at, a.id) < ($${vals.length - 1}::timestamptz, $${vals.length}::uuid)`);
   }
   const extra = conds.length ? `and ${conds.join(" and ")}` : "";
-  const cols = `a.id, a.created_at, a.action, a.user_id, a.impersonated_by, a.ip, a.user_agent, a.patient_id, a.detail`;
+  const cols = `a.id, a.created_at, a.action, a.user_id, a.impersonated_by, a.ip, a.user_agent, a.patient_id, a.detail, a.entity_id`;
   // A patient filter can only match the clinic's own rows: sign-ins name no patient.
   const signIns = f.patient
     ? ""
@@ -245,7 +247,8 @@ export async function loadActivity(
          order by a.created_at desc, a.id desc limit ${limit + 1})`;
   const r = await c.query(
     `select x.*, ${groupSql("x")} as grp,
-            to_char(x.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_at, coalesce(ib.full_name, u.full_name) as actor, p.full_name as patient_name
+            to_char(x.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_at, coalesce(ib.full_name, u.full_name) as actor, p.full_name as patient_name,
+            fb.file_id as bin_file_id
        from (
          (select ${cols} from audit_log a
            where a.clinic_id = $1 ${extra}
@@ -254,6 +257,8 @@ export async function loadActivity(
        ) x
        left join users u on u.id = x.user_id
        left join users ib on ib.id = x.impersonated_by
+       left join patient_files_bin fb
+         on x.action = 'patient.file.delete' and fb.clinic_id = $1 and fb.file_id::text = x.entity_id
        left join patients p on p.id = x.patient_id and p.clinic_id = $1
       order by x.created_at desc, x.id desc
       limit ${limit + 1}`,
@@ -266,7 +271,9 @@ export async function loadActivity(
         ? d.reason
         : typeof d.count === "number"
           ? String(d.count)
-          : null;
+          : typeof d.name === "string" && d.name
+            ? d.name
+            : null;
     return {
       id: row.id,
       at: new Date(row.created_at).toISOString(),
@@ -281,6 +288,7 @@ export async function loadActivity(
       ip: row.ip,
       device: deviceOf(row.user_agent),
       note,
+      restorableFileId: row.bin_file_id ?? null,
     };
   });
   return { rows, more: r.rows.length > limit };

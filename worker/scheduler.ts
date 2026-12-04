@@ -20,6 +20,7 @@ import { unbookedTreatments } from "./treatments";
 import { enquiriesNotBooked, treatmentSessionsDue } from "./coordinator";
 import { stockAlerts } from "./stock-alerts";
 import { bulkReadWatch } from "./bulk-reads";
+import { purgeFileBin } from "./file-bin";
 
 /**
  * Threads that arrived addressed by identity rather than number, every ten
@@ -677,6 +678,7 @@ export function startScheduler() {
       // this array went unnoticed for five weeks once already.
       postRecurringExpenses,
       bulkReadWatch,
+      purgeFileBin,
     ]) {
       try {
         await fn();
