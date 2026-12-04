@@ -85,3 +85,26 @@ export async function rateLimitShared(
     return true;
   }
 }
+
+/**
+ * Whether `key` is still under `max` this window, without counting this call.
+ *
+ * For limits that count only failures — an unlock PIN typed many times a day
+ * by its owner must not run out because she is busy. Peek before checking the
+ * secret; call `rateLimitShared` only when the secret was wrong. Same window
+ * arithmetic as above, so both always agree on the bucket. Fails open, as above.
+ */
+export async function rateLimitPeek(key: string, max: number, windowMs: number): Promise<boolean> {
+  const windowStart = Math.floor(Date.now() / windowMs) * windowMs;
+  try {
+    return await withSystem(async (c) => {
+      const r = await c.query(`select count from rate_counters where bucket = $1`, [
+        `${key}@${windowStart}`,
+      ]);
+      return Number(r.rows[0]?.count ?? 0) < max;
+    });
+  } catch (e) {
+    console.error("[rate-limit-shared] peek failed, allowing:", (e as Error).message);
+    return true;
+  }
+}

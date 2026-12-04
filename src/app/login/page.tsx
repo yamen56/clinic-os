@@ -14,7 +14,7 @@ import { appleConfigured } from "@/lib/apple-oauth";
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ next?: string; error?: string }>;
+  searchParams: Promise<{ next?: string; error?: string; out?: string }>;
 }) {
   const sp = await searchParams;
   const next = safeNextPath(sp.next);
@@ -52,6 +52,7 @@ export default async function LoginPage({
           google={googleConfigured()}
           apple={appleConfigured()}
           oauthError={sp.error}
+          signedOut={sp.out === "1"}
         />
       </div>
       {/* On a dark plate, because on a phone the corner shapes reach under it. */}

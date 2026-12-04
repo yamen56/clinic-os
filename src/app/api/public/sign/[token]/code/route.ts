@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { sealOtp, otpMatches } from "@/lib/otp-code";
 import { randomInt } from "node:crypto";
 import { withSystem } from "@/lib/db";
 import { clientIp } from "@/lib/booking-public";
@@ -63,7 +64,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ token: string 
         [
           doc.clinic_id,
           signer.phone_e164,
-          code,
+          sealOtp(code),
           JSON.stringify({ kind: "document", signerId: view.signer.id }),
         ]
       );
@@ -104,7 +105,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ token: string 
     if (!v) return { ok: false, error: "no_code", status: 409 };
     if (new Date(v.expires_at) < new Date()) return { ok: false, error: "expired_code", status: 410 };
     if (v.attempts >= 5) return { ok: false, error: "too_many", status: 429 };
-    if (v.code !== body.code!.trim()) {
+    if (!otpMatches(v.code, body.code)) {
       await c.query(`update booking_verifications set attempts = attempts + 1 where id = $1`, [v.id]);
       return { ok: false, error: "wrong_code", status: 422 };
     }

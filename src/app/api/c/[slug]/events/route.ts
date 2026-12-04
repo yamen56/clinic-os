@@ -1,4 +1,5 @@
 import { apiClinic } from "@/lib/clinic-api";
+import { withSystem } from "@/lib/db";
 import { subscribeClinic, subscribeUser, type AppEvent } from "@/lib/realtime-server";
 
 export const dynamic = "force-dynamic";
@@ -10,6 +11,37 @@ export const dynamic = "force-dynamic";
  * predictable cadence instead of being killed mid-flight by the platform.
  */
 export const maxDuration = 60;
+
+/**
+ * How often an open stream asks whether its viewer may still be here.
+ *
+ * Access is checked when the stream opens, and on Railway (`next start`) a
+ * stream can stay open all day — `maxDuration` above is a serverless cap that
+ * does nothing here. Without this, a member who was disabled, signed out
+ * everywhere, or whose support visit ended kept receiving the clinic's live
+ * events until they closed the tab. Once a minute is one indexed lookup per
+ * open tab; closing the stream sends the browser back through `apiClinic`,
+ * which now refuses it, and EventSource does not retry a refused connection.
+ */
+const RECHECK_MS = 60_000;
+
+async function stillAllowed(sessionId: string, memberId: string | null): Promise<boolean> {
+  try {
+    return await withSystem(async (c) => {
+      const r = await c.query(
+        `select 1 from sessions s
+          where s.id = $1 and s.expires_at > now()
+            and ($2::uuid is null
+                 or exists (select 1 from clinic_members cm where cm.id = $2 and cm.active))`,
+        [sessionId, memberId]
+      );
+      return r.rowCount === 1;
+    });
+  } catch {
+    // A database blip is not a revocation; the next check decides.
+    return true;
+  }
+}
 
 /** SSE stream of this clinic's change events (from Postgres NOTIFY triggers). */
 export async function GET(req: Request, ctx: { params: Promise<{ slug: string }> }) {
@@ -36,6 +68,9 @@ export async function GET(req: Request, ctx: { params: Promise<{ slug: string }>
     cleanupUser?.();
   };
   let heartbeat: ReturnType<typeof setInterval> | null = null;
+  let recheck: ReturnType<typeof setInterval> | null = null;
+  const sessionId = g.access.session.sessionId;
+  const memberId = g.access.memberId;
 
   const stream = new ReadableStream({
     async start(controller) {
@@ -73,17 +108,25 @@ export async function GET(req: Request, ctx: { params: Promise<{ slug: string }>
         return;
       }
       heartbeat = setInterval(() => send(`: ping\n\n`), 25000);
-      req.signal.addEventListener("abort", () => {
+      const stop = () => {
         cleanup();
         if (heartbeat) clearInterval(heartbeat);
+        if (recheck) clearInterval(recheck);
         try {
           controller.close();
         } catch {}
-      });
+      };
+      recheck = setInterval(() => {
+        void stillAllowed(sessionId, memberId).then((ok) => {
+          if (!ok) stop();
+        });
+      }, RECHECK_MS);
+      req.signal.addEventListener("abort", stop);
     },
     cancel() {
       cleanup();
       if (heartbeat) clearInterval(heartbeat);
+      if (recheck) clearInterval(recheck);
     },
   });
 

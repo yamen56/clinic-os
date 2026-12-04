@@ -62,7 +62,15 @@ export type SupportVisit = {
   are the read a clinic most needs to hear about — a copy of the records leaving
   the building — so they get their own count instead of hiding in either.
 */
-const VIEW_ACTIONS = ["patient.view", "patient.file.view", "prescription.view"];
+const VIEW_ACTIONS = [
+  "patient.view",
+  "patient.file.view",
+  "prescription.view",
+  "letter.view",
+  "invoice.pdf.view",
+  "patient.note.audio.view",
+  "conversation.view",
+];
 const EXPORT_ACTIONS = ["patient.export", "patient.export_all", "claims.export"];
 
 /**

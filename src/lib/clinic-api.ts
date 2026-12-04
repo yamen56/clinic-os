@@ -62,14 +62,23 @@ export async function apiClinic(
   return { ok: true, access };
 }
 
-/** Runs fn in the RLS context of the given clinic access. */
+/**
+ * Runs fn in the RLS context of the given clinic access.
+ *
+ * Never with `app.is_admin`, an agency admin included. A support visit used to
+ * run with the bypass on, so inside "Open workspace" the database enforced no
+ * clinic boundary at all — only `requireClinic` did, and one query missing its
+ * `clinic_id` filter would have read every clinic's patients. Now the visit is
+ * bounded by `app.clinic_id` like the clinic's own staff are. Work that is
+ * genuinely cross-tenant goes through `withSystem`, where it is visible as such.
+ */
 export function inClinic<T>(access: ClinicAccess, fn: (c: PoolClient) => Promise<T>): Promise<T> {
   return withCtx(
     {
       userId: access.session.user.id,
       clinicId: access.clinicId,
       role: access.role,
-      isAdmin: access.session.user.isSuperAdmin,
+      isAdmin: false,
     },
     fn
   );

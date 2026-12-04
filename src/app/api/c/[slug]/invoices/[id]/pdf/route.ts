@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { isUuid } from "@/lib/uuid";
 import { apiClinic, inClinic } from "@/lib/clinic-api";
+import { auditView } from "@/lib/audit";
 import { invoiceDaySql, invoiceScopeSql } from "@/lib/invoice-scope";
 import { renderUrlToPdf } from "@/lib/pdf";
 import { saveFile, readFileBuffer } from "@/lib/storage";
@@ -21,12 +22,22 @@ export async function GET(_req: Request, ctx: { params: Promise<{ slug: string; 
     // A today-only member: today's, or one with something still to pay — as the screen.
     const day = invoiceDaySql(g.access, "i", 3 + scope.params.length, { owedToo: true });
     const r = await c.query(
-      `select i.id, i.number, i.public_token, i.pdf_path, i.updated_at, i.einvoice_status, i.einvoice_qr
+      `select i.id, i.number, i.public_token, i.pdf_path, i.updated_at, i.einvoice_status, i.einvoice_qr,
+              i.patient_id
          from invoices i where i.id = $1 and i.clinic_id = $2${scope.sql}${day.sql}`,
       [id, g.access.clinicId, ...scope.params, ...day.params]
     );
     const row = r.rows[0];
     if (!row) return null;
+    await auditView(c, {
+      clinicId: g.access.clinicId,
+      userId: g.access.session.user.id,
+      impersonatedBy: g.access.session.impersonatedBy,
+      action: "invoice.pdf.view",
+      entity: "invoice",
+      entityId: id,
+      detail: { patientId: row.patient_id },
+    });
     /*
       Downloading is handing the invoice over, so it is one of the moments that
       obliges the clinic to have filed it. Queued here as well as on the WhatsApp
@@ -64,6 +75,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ slug: string; 
     headers: {
       "Content-Type": "application/pdf",
       "Content-Disposition": `inline; filename="${inv.number}.pdf"`,
+      "Cache-Control": "private, no-store",
     },
   });
 }

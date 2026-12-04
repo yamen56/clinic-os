@@ -89,6 +89,9 @@ export async function GET(req: Request, ctx: { params: Promise<{ slug: string; i
       fileName: `${safeName}.pdf`,
       size: pdf.length,
       wantsDownload: true,
+      // The whole record in one file: never left in the browser's cache for
+      // the next person on this machine to open from history.
+      cacheControl: "private, no-store",
     }),
   });
 }

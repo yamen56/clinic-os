@@ -1,8 +1,8 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { cookies, headers } from "next/headers";
-import { actionIp, isThrottled, recordFailure, clearFailures } from "@/lib/auth-throttle";
+import { cookies } from "next/headers";
+import { actionIp, isThrottled, recordFailure, clearFailures, auditSignIn } from "@/lib/auth-throttle";
 import { withSystem } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import {
@@ -10,6 +10,7 @@ import {
   setSessionCookie,
   verifyPassword,
   destroySession,
+  getSession,
   landingPathFor,
   safeNextPath,
 } from "@/lib/auth";
@@ -51,7 +52,16 @@ export async function loginAction(
     attacker is not one.
   */
   const ip = await actionIp();
-  if (await isThrottled("login", ip, email)) return { error: "throttled" };
+  if (await isThrottled("login", ip, email)) {
+    // No password is checked, so this reads the account by email only, and
+    // writes at most once an hour per account however hard the door is pushed.
+    const who = await withSystem(async (c) => {
+      const r = await c.query("select id from users where lower(email) = $1", [email]);
+      return (r.rows[0]?.id as string | undefined) ?? null;
+    });
+    if (who) await auditSignIn("auth.login.throttled", who, { via: "password" }, { once: true });
+    return { error: "throttled" };
+  }
 
   const user = await withSystem(async (c) => {
     const r = await c.query(
@@ -63,6 +73,7 @@ export async function loginAction(
 
   if (!user || !verifyPassword(password, user.password_hash)) {
     await recordFailure("login", ip, email);
+    if (user) await auditSignIn("auth.login.failed", user.id, { via: "password" });
     // Still "credentials", never "no such account": the throttle must not become
     // the enumeration oracle the generic message exists to prevent.
     return { error: "credentials" };
@@ -70,8 +81,7 @@ export async function loginAction(
   // Proved the account is theirs — forget its failures, but not the address's.
   await clearFailures("login", email);
 
-  const ua = (await headers()).get("user-agent") ?? undefined;
-  const token = await createSession(user.id, { userAgent: ua });
+  const token = await createSession(user.id);
   await setSessionCookie(token);
   (await cookies()).set(LOCALE_COOKIE, user.locale, { maxAge: 365 * 86400, path: "/" });
 
@@ -127,7 +137,11 @@ export async function loginAction(
 }
 
 export async function logoutAction() {
+  const s = await getSession();
+  if (s) await auditSignIn("auth.logout", s.user.id, s.impersonatedBy ? { impersonatedBy: s.impersonatedBy } : {});
   await destroySession();
-  redirect("/login");
+  // `out` tells the sign-in page to empty this browser's unsaved-edit queue,
+  // for the sign-out forms that could not do it themselves (lib/use-autosave).
+  redirect("/login?out=1");
 }
 

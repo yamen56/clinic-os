@@ -1,6 +1,6 @@
 import { DateTime } from "luxon";
 import { Client, type PoolClient } from "pg";
-import { withSystem } from "./db";
+import { withSystem, pgSsl } from "./db";
 import { pushToUser, pushConfigured, type PushPayload } from "../src/lib/push";
 import { notifyUser, staffMembersInRoles, type StaffMember } from "../src/lib/notify";
 import { resolveCapabilities, type CapabilityMap, type MemberRole } from "../src/lib/permissions";
@@ -900,7 +900,11 @@ function deliverSoon() {
 function listenForNew() {
   let retry = 2000;
   const connect = async () => {
-    const client = new Client({ connectionString: process.env.DATABASE_URL || "postgres://clinicos_app:clinicos_app@127.0.0.1:5544/clinicos" });
+    // TLS like the pool (worker/db.ts); a bare Client used to connect in the clear.
+    const client = new Client({
+      connectionString: process.env.DATABASE_URL || "postgres://clinicos_app:clinicos_app@127.0.0.1:5544/clinicos",
+      ssl: pgSsl,
+    });
     let timer: ReturnType<typeof setTimeout> | null = null;
     // Once per connection: an error is usually followed by an end, and both land here.
     let gone = false;

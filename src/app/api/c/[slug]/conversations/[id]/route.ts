@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { isUuid } from "@/lib/uuid";
 import { apiClinic, inClinic } from "@/lib/clinic-api";
+import { auditView } from "@/lib/audit";
 import { owedSql } from "@/lib/invoices";
 import { resendMessage } from "@/lib/wa-resend";
 import { withSystem } from "@/lib/db";
@@ -30,6 +31,20 @@ export async function GET(_req: Request, ctx: { params: Promise<{ slug: string; 
       )
     ).rows[0];
     if (!conv) return null;
+    /*
+      Reading a patient's messages is reading their record — symptoms, photos,
+      what the doctor told them. The thread re-reads on every new message, so
+      this is the hourly-deduped read, not one row per refresh.
+    */
+    await auditView(c, {
+      clinicId: g.access.clinicId,
+      userId: g.access.session.user.id,
+      impersonatedBy: g.access.session.impersonatedBy,
+      action: "conversation.view",
+      entity: "conversation",
+      entityId: id,
+      detail: conv.patient_id ? { patientId: conv.patient_id } : {},
+    });
     const messages = (
       await c.query(
         `select m.id, m.direction, m.sender_kind, m.msg_type, m.body, m.media_path, m.media_mime,

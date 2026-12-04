@@ -7,7 +7,7 @@ import { useRealtimeRefresh } from "@/lib/use-realtime";
 import { useI18n } from "@/lib/i18n/client";
 import { LanguageToggle } from "@/components/language-toggle";
 import { InstallApp } from "@/components/pwa";
-import { logoutAction } from "@/app/login/actions";
+import { SignOutForm } from "@/components/sign-out-form";
 import { exitImpersonationAction } from "@/app/admin/actions";
 import { Avatar } from "@/components/ui/misc";
 import { clinicLogoUrl } from "@/lib/clinic-logo";
@@ -694,7 +694,7 @@ export function Shell({
               <span className="hidden sb-mini:block">
                 <LanguageToggle rail onHint={showTip} onHintEnd={hideTip} />
               </span>
-              <form action={logoutAction}>
+              <SignOutForm>
                 <button
                   className="grid h-8 w-8 place-items-center rounded-ctl text-white/55 transition-colors hover:bg-white/8 hover:text-white"
                   aria-label={t.auth.signOut}
@@ -705,7 +705,7 @@ export function Shell({
                 >
                   <LogOut className="h-4.5 w-4.5" strokeWidth={1.75} />
                 </button>
-              </form>
+              </SignOutForm>
             </div>
           </div>
         </div>
@@ -967,11 +967,11 @@ export function Shell({
             <div className="mt-1 flex items-center justify-between gap-2 border-t border-line px-3 pt-3 pb-1">
               <LanguageToggle />
               <ThemeToggle className="me-auto" />
-              <form action={logoutAction}>
+              <SignOutForm>
                 <button className="flex touch-manipulation items-center gap-2 py-1.5 text-sm text-ink-500">
                   <LogOut className="h-4 w-4" /> {t.auth.signOut}
                 </button>
-              </form>
+              </SignOutForm>
             </div>
           </div>
         )}

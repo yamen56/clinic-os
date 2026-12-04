@@ -97,6 +97,7 @@ const SUITES = [
   ["load: can one caller take the platform down", "scripts/qa-dos.ts"],
   ["ops: does anybody find out when it breaks", "scripts/qa-ops-alert.ts"],
   ["sessions: idle timeout and the password again", "scripts/qa-session-hardening.ts"],
+  ["hardening: audit log, sessions, sign-in trail, codes", "scripts/qa-hardening.ts"],
   // Both shipped without being registered, so neither had ever run in CI.
   ["sign-in: Google, and every way it says no", "scripts/qa-google-signin.ts"],
   ["sign-in: Apple, and every way it says no", "scripts/qa-apple-signin.ts"],

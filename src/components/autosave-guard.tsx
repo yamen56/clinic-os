@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useTransition } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useTransition } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import {
   beginRouterRefresh,
@@ -9,6 +9,7 @@ import {
   onAutosavesSettled,
   retryOrphanedAutosaves,
   routerIsStale,
+  setAutosaveOwner,
 } from "@/lib/use-autosave";
 
 /** How long a link waits before going anyway. Whatever did not land is retried from storage. */
@@ -39,7 +40,12 @@ const SETTLE_MS = 800;
  *
  * Mounted once, in the clinic layout.
  */
-export function AutosaveGuard() {
+export function AutosaveGuard({ userId }: { userId: string }) {
+  // A layout effect, so it is in place before any screen's mount effect
+  // replays that screen's queue (passive effects all run after layout ones).
+  useLayoutEffect(() => {
+    setAutosaveOwner(userId);
+  }, [userId]);
   const router = useRouter();
   const pathname = usePathname();
   const [refreshing, startRefresh] = useTransition();

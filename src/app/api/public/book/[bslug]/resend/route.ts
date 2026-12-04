@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { sealOtp } from "@/lib/otp-code";
 import { randomInt } from "node:crypto";
 import { withSystem } from "@/lib/db";
 import { loadPublicLink, clientIp } from "@/lib/booking-public";
@@ -57,7 +58,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ bslug: string 
     const nv = await c.query(
       `insert into booking_verifications (clinic_id, phone_e164, code, payload, expires_at)
        values ($1, $2, $3, $4, now() + interval '10 minutes') returning id`,
-      [data.clinic.id, v.phone_e164, code, JSON.stringify(v.payload)]
+      [data.clinic.id, v.phone_e164, sealOtp(code), JSON.stringify(v.payload)]
     );
     // Retire the previous attempt so only one code is ever live per booking.
     await c.query(

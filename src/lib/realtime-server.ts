@@ -1,4 +1,5 @@
 import { Client } from "pg";
+import { sslFor } from "./db";
 
 /**
  * Single LISTEN connection fanning out Postgres `app_events` notifications
@@ -78,11 +79,11 @@ async function startListener(hub: Hub) {
   if (hub.started) return;
   hub.started = true;
   const connect = async () => {
-    const client = new Client({
-      connectionString:
-        process.env.DATABASE_URL ||
-        "postgres://clinicos_app:clinicos_app@127.0.0.1:5544/clinicos",
-    });
+    const url =
+      process.env.DATABASE_URL || "postgres://clinicos_app:clinicos_app@127.0.0.1:5544/clinicos";
+    // TLS by the same rule as the pool. Without it this one connection — the
+    // app's password included — went in the clear unless the URL said otherwise.
+    const client = new Client({ connectionString: url, ssl: sslFor(url) });
     try {
       await client.connect();
       await client.query("listen app_events");

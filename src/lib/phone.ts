@@ -232,3 +232,18 @@ export function isLidJid(jid: string | null | undefined): boolean {
 export function bareJidUser(jid: string): string {
   return jid.split("@")[0].split(":")[0].split("_")[0];
 }
+
+/**
+ * A phone number fit for a log line: "+9627•••••123".
+ *
+ * Logs leave the database — they sit in Railway's log store, get pasted into
+ * chats and tickets — and a patient's number is enough to identify them. The
+ * country prefix and last three digits still let us tell two lines apart or
+ * match one to a complaint; the rest is never written.
+ */
+export function maskPhone(phone: string | null | undefined): string {
+  if (!phone) return "—";
+  const s = String(phone);
+  if (s.length <= 7) return "•••";
+  return `${s.slice(0, 5)}${"•".repeat(Math.max(3, s.length - 8))}${s.slice(-3)}`;
+}

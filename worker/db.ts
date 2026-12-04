@@ -16,9 +16,12 @@ const url =
 const noTls =
   process.env.PGSSL === "disable" || /@(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(url);
 
+/** The TLS setting every worker connection uses, pooled or not. */
+export const pgSsl = noTls ? undefined : { rejectUnauthorized: false };
+
 export const pool = new Pool({
   connectionString: url,
-  ssl: noTls ? undefined : { rejectUnauthorized: false },
+  ssl: pgSsl,
   max: Number(process.env.PG_POOL_MAX || 8),
 });
 pool.on("error", (e) => console.error("[worker pg]", e.message));

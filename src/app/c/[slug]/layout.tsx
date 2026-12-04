@@ -254,7 +254,7 @@ export default async function ClinicLayout({
       <ServiceWorkerRegistrar />
       {/* The installed app asks, once, for what it needs: notifications, camera, microphone (2026-11-20). */}
       {!access.isImpersonating && <PermissionsPrompt />}
-      <AutosaveGuard />
+      <AutosaveGuard userId={access.session.user.id} />
       {children}
     </Shell>
     </div>

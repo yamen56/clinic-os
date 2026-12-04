@@ -37,7 +37,9 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ slug: string;
       clinicId: access.clinicId,
       userId: access.session.user.id,
       impersonatedBy: access.session.impersonatedBy,
-      action: "patient.file.view",
+      // Not "patient.file.view": that is the read in ../route.ts, and sharing
+      // the name let auditView's hourly dedupe swallow a real look at the file.
+      action: "patient.file.label",
       entity: "patient_file",
       entityId: fileId,
       detail: { patientId: r.rows[0].patient_id, view },

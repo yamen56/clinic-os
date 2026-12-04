@@ -7,6 +7,7 @@ import { readFileBuffer } from "../src/lib/storage";
 import { notifyUser } from "../src/lib/notify";
 import { effectiveDailyCap } from "../src/lib/whatsapp-ramp";
 import { WA_REASON, isConnectionError } from "../src/lib/wa-delivery";
+import { maskPhone } from "../src/lib/phone";
 import { proto, type AnyMessageContent } from "@whiskeysockets/baileys";
 
 /**
@@ -331,7 +332,7 @@ export async function processOnce() {
         try {
           const addr = await resolveSendAddress(session.sock, phone);
           if (addr.exists === null) {
-            console.log(`[outbound ${clinicId}] no verdict for ${phone} — sending anyway`);
+            console.log(`[outbound ${clinicId}] no verdict for ${maskPhone(phone)} — sending anyway`);
           } else {
             if (addr.jid) jid = addr.jid;
             await withSystem((c) =>
@@ -360,7 +361,7 @@ export async function processOnce() {
             [row.id]
           )
         );
-        console.log(`[outbound ${clinicId}] ${phone} has no WhatsApp account — not sending`);
+        console.log(`[outbound ${clinicId}] ${maskPhone(phone)} has no WhatsApp account — not sending`);
         return;
       }
 
@@ -382,7 +383,7 @@ export async function processOnce() {
         });
       } catch (e) {
         const raw = (e as Error).message.slice(0, 300);
-        console.error(`[outbound ${clinicId}] send failed:`, raw);
+        console.error(`[outbound ${clinicId}] send failed:`, raw.replace(/d{7,}/g, (d) => maskPhone(d)));
         /*
           Three kinds of failure, treated differently.
 

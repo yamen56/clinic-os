@@ -171,11 +171,18 @@ async function main() {
   console.log("✓ OTP step shown");
 
   // wrong code first
+  /*
+    From the WhatsApp message, as the patient would read it. The table holds
+    only an HMAC of the code since 2026-12-04 (lib/otp-code.ts), so a test that
+    read it there would be reading something no attacker can.
+  */
   const v = await db.query(
-    `select id, code from booking_verifications where clinic_id = $1 and verified_at is null order by created_at desc limit 1`,
+    `select body from messages where clinic_id = $1 and direction = 'out'
+      order by created_at desc limit 1`,
     [clinic.id]
   );
-  const correct = v.rows[0].code as string;
+  const correct = String(v.rows[0]?.body ?? "").match(/\d{6}/)?.[0] ?? "";
+  if (!correct) throw new Error("the code message was not queued");
   const wrong = correct === "111111" ? "222222" : "111111";
   /*
     No press of "Confirm booking": the code sends itself at its sixth digit

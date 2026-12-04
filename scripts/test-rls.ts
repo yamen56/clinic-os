@@ -692,6 +692,47 @@ async function main() {
   ok(visitTamper === 0, `clinic context must not delete, edit or forge support visits (${visitTamper} got through)`);
 
   /*
+    A support visit is bounded by its clinic in the database, not only in
+    requireClinic (2026-12-04). inClinic used to set app.is_admin for any
+    super admin, so inside "Open workspace" one query missing its clinic_id
+    filter would have read every clinic. Exercised through the real inClinic.
+  */
+  const { inClinic } = await import("../src/lib/clinic-api");
+  const supportAccess = {
+    session: { user: { id: A.user, isSuperAdmin: true } },
+    clinicId: A.clinic,
+    role: "other",
+  } as unknown as Parameters<typeof inClinic>[0];
+  const visitLeak = await inClinic(supportAccess, async (c) => {
+    const r = await c.query(`select count(*)::int as n from patients where clinic_id = $1`, [B.clinic]);
+    return r.rows[0].n as number;
+  });
+  ok(visitLeak === 0, `a support visit must not see another clinic's patients (saw ${visitLeak})`);
+
+  /*
+    The audit log is append-only (0131): a clinic cannot edit or trim what it
+    is shown about itself.
+  */
+  const auditTamper = await withCtx(app, { userId: A.user, clinicId: A.clinic, role: "owner" }, async (c) => {
+    let got = 0;
+    for (const sql of [
+      `update audit_log set action = 'nothing' where clinic_id = $1`,
+      `delete from audit_log where clinic_id = $1`,
+    ]) {
+      try {
+        await c.query("savepoint t");
+        const r = await c.query(sql, [A.clinic]);
+        got += r.rowCount ?? 0;
+        await c.query("release savepoint t");
+      } catch {
+        await c.query("rollback to savepoint t");
+      }
+    }
+    return got;
+  });
+  ok(auditTamper === 0, `clinic context must not edit or delete audit_log (${auditTamper} rows changed)`);
+
+  /*
     Every table has row-level security on it, and a policy.
 
     The tests above prove isolation for the tables somebody remembered to

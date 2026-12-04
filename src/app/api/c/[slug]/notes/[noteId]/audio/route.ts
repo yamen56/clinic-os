@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { isUuid } from "@/lib/uuid";
 import { apiClinic, inClinic } from "@/lib/clinic-api";
+import { auditView } from "@/lib/audit";
 import { openFile } from "@/lib/storage";
 import { fileResponseHeaders } from "@/lib/download";
 
@@ -21,11 +22,25 @@ export async function GET(req: Request, ctx: { params: Promise<{ slug: string; n
 
   const meta = await inClinic(g.access, async (c) => {
     const r = await c.query(
-      `select audio_path, audio_mime from patient_notes
+      `select audio_path, audio_mime, patient_id from patient_notes
        where id = $1 and clinic_id = $2 and audio_path is not null`,
       [noteId, g.access.clinicId]
     );
-    return r.rows[0] ?? null;
+    const row = r.rows[0] ?? null;
+    // Hearing a consultation is reading the record. One row an hour per
+    // person: the player asks for ranges as it seeks.
+    if (row) {
+      await auditView(c, {
+        clinicId: g.access.clinicId,
+        userId: g.access.session.user.id,
+        impersonatedBy: g.access.session.impersonatedBy,
+        action: "patient.note.audio.view",
+        entity: "patient_note",
+        entityId: noteId,
+        detail: { patientId: row.patient_id },
+      });
+    }
+    return row;
   });
   if (!meta) return NextResponse.json({ error: "not_found" }, { status: 404 });
 

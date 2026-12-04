@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { hashPassword, verifyPassword } from "@/lib/auth";
 import { withSystem } from "@/lib/db";
 import { consumeAuthToken, wasJustConsumed } from "@/lib/invites";
+import { auditSignIn } from "@/lib/auth-throttle";
 import type { SetPasswordState } from "@/components/set-password-form";
 
 export async function resetPasswordAction(
@@ -31,6 +32,7 @@ export async function resetPasswordAction(
   // Changing a password invalidates every existing session: if the reset was
   // prompted by a compromise, the attacker's session must not survive it.
   await withSystem((c) => c.query(`delete from sessions where user_id = $1`, [userId]));
+  await auditSignIn("auth.reset.done", userId);
 
   // Redirect from the action, not from a client effect. The reset page
   // re-renders once this returns and finds the token spent, which unmounted the

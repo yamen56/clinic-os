@@ -52,6 +52,37 @@ const DEBOUNCE_MS = 1500;
 // keepalive requests share a 64 KiB budget; a patch bigger than that goes normally.
 const KEEPALIVE_LIMIT = 60_000;
 
+/**
+ * Whose typing this browser is holding.
+ *
+ * The queue in localStorage outlives the session that wrote it: a receptionist
+ * signs out, a doctor signs in on the same desk PC, and the receptionist's
+ * unconfirmed edits — a patient's phone, birth date, a visit's diagnosis —
+ * were replayed under the doctor's session. Each entry now carries its
+ * writer's id, and only the signed-in person's are read back. Set once by
+ * AutosaveGuard, before any screen replays its queue.
+ */
+let owner: string | null = null;
+
+export function setAutosaveOwner(userId: string | null): void {
+  owner = userId;
+}
+
+/**
+ * Forgets every unconfirmed edit in this browser — on sign-out, after they
+ * were sent. Patient details must not sit in storage for the next person.
+ */
+export function clearAutosaveQueue(): void {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k?.startsWith(LS_PREFIX)) keys.push(k);
+    }
+    for (const k of keys) localStorage.removeItem(k);
+  } catch {}
+}
+
 /** True while anything typed has not been confirmed by the server. */
 export function hasUnsavedWork(): boolean {
   if (chains.size) return true;
@@ -87,7 +118,7 @@ export function onAutosavesSettled(fn: () => void): () => void {
   return () => settledListeners.delete(fn);
 }
 
-type Stored = { url: string; patch: Record<string, unknown> };
+type Stored = { url: string; patch: Record<string, unknown>; uid?: string };
 
 function readStored(lsKey: string): Stored | { url: null; patch: Record<string, unknown> } | null {
   try {
@@ -95,6 +126,8 @@ function readStored(lsKey: string): Stored | { url: null; patch: Record<string, 
     if (!raw) return null;
     const v = JSON.parse(raw);
     if (!v || typeof v !== "object") return null;
+    // Somebody else's, left on a shared machine: never sent as this person.
+    if (owner && typeof v.uid === "string" && v.uid !== owner) return null;
     // Older entries were the bare patch, with no URL beside it.
     if (typeof v.url === "string" && v.patch && typeof v.patch === "object") return v as Stored;
     return { url: null, patch: v as Record<string, unknown> };
@@ -124,8 +157,13 @@ async function send(url: string, patch: Record<string, unknown>, keepalive: bool
       return { kind: "saved", rejected: data.rejected ?? {} };
     }
     if (res.status === 409) return { kind: "conflict", data };
-    // 408 and 429 are "try again later"; every other 4xx is a considered no.
-    if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+    /*
+      408 and 429 are "try again later"; so are 401 (signed out, or asked for a
+      sign-in code) and 423 (the screen locked): the work is kept and sent once
+      the same person is back. Every other 4xx is a considered no.
+    */
+    const later = [401, 408, 423, 429];
+    if (res.status >= 400 && res.status < 500 && !later.includes(res.status)) {
       return { kind: "refused" };
     }
     return { kind: "failed" };
@@ -235,7 +273,10 @@ export function useAutosave(opts: {
     const all = combine(inflight.current, pending.current);
     try {
       if (Object.keys(all).length) {
-        localStorage.setItem(lsKey, JSON.stringify({ url: cfg.current.url, patch: all }));
+        localStorage.setItem(
+          lsKey,
+          JSON.stringify({ url: cfg.current.url, patch: all, ...(owner ? { uid: owner } : {}) })
+        );
       } else {
         localStorage.removeItem(lsKey);
       }

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useActionState, useEffect } from "react";
 import { loginAction } from "./actions";
+import { clearAutosaveQueue } from "@/lib/use-autosave";
 import { useI18n } from "@/lib/i18n/client";
 import { Button } from "@/components/ui/button";
 import { Input, Field } from "@/components/ui/input";
@@ -14,13 +15,25 @@ export function LoginForm({
   google,
   apple,
   oauthError,
+  signedOut,
 }: {
   next?: string;
   google?: boolean;
   apple?: boolean;
   oauthError?: string;
+  /** Arrived here by signing out, not by a session running out. */
+  signedOut?: boolean;
 }) {
   const { t } = useI18n();
+
+  /*
+    Signing out on purpose empties this browser's queue of unsaved edits,
+    whichever sign-out form was used. Only on purpose: a session that merely
+    ran out keeps them, to be sent once the same person signs back in.
+  */
+  useEffect(() => {
+    if (signedOut) clearAutosaveQueue();
+  }, [signedOut]);
   const [state, formAction, pending] = useActionState(loginAction, null);
 
   /*

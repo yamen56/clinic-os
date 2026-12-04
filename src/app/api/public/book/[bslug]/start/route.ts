@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { sealOtp } from "@/lib/otp-code";
 import { randomInt } from "node:crypto";
 import { withSystem } from "@/lib/db";
 import { loadPublicLink, clientIp, linkServiceIds } from "@/lib/booking-public";
@@ -156,7 +157,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ bslug: string 
     const r = await c.query(
       `insert into booking_verifications (clinic_id, phone_e164, code, payload, expires_at)
        values ($1, $2, $3, $4, now() + interval '10 minutes') returning id`,
-      [data.clinic.id, phone, code, JSON.stringify(payload)]
+      [data.clinic.id, phone, sealOtp(code), JSON.stringify(payload)]
     );
     const msg = await systemMessage(c, {
       clinicId: data.clinic.id,

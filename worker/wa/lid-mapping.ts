@@ -1,7 +1,7 @@
 import type { BaileysEventMap } from "@whiskeysockets/baileys";
 import type { PoolClient } from "pg";
 import { withSystem } from "../db";
-import { bareJidUser, isLidJid, jidToE164 } from "../../src/lib/phone";
+import { bareJidUser, isLidJid, jidToE164, maskPhone } from "../../src/lib/phone";
 import { findPatientByPhone } from "../../src/lib/patients";
 
 /**
@@ -117,7 +117,7 @@ async function mergeThreads(
   await c.query(`delete from conversations where id = $1 and clinic_id = $2`, [from, clinicId]);
 
   console.log(
-    `[wa ${clinicId}] lid ${args.lid} is ${args.phone} — folded ${moved.rowCount} message(s) into its existing thread`
+    `[wa ${clinicId}] lid ${maskPhone(args.lid)} is ${maskPhone(args.phone)} — folded ${moved.rowCount} message(s) into its existing thread`
   );
 }
 
@@ -226,7 +226,7 @@ export async function adoptNumber(
     [conv.id, phone, patient?.id ?? null]
   );
   await giveFileItsNumber(c, clinicId, { conversationId: conv.id, lid, phone });
-  console.log(`[wa ${clinicId}] resolved lid ${lid} to ${phone}`);
+  console.log(`[wa ${clinicId}] resolved lid ${maskPhone(lid)} to ${maskPhone(phone)}`);
 }
 
 export async function learnLidMapping(

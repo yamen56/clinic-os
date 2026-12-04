@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { rateLimit, clientIp } from "@/lib/booking-public";
-import { cookies, headers } from "next/headers";
+import { cookies } from "next/headers";
+import { auditSignIn } from "@/lib/auth-throttle";
 import { withSystem } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { createSession, setSessionCookie, landingPathFor, safeNextPath } from "@/lib/auth";
@@ -61,7 +62,10 @@ export async function GET(req: Request) {
     freshly made account, and matching on it would let somebody sign in as a
     real user by registering their address at Google and never proving it.
   */
-  if (!identity.emailVerified) return fail("google_unverified");
+  if (!identity.emailVerified) {
+    await auditSignIn("auth.login.failed", null, { via: "google", reason: "unverified" });
+    return fail("google_unverified");
+  }
 
   const user = await withSystem(async (c) => {
     /*
@@ -98,10 +102,12 @@ export async function GET(req: Request) {
   });
 
   // No invitation, no account. Said plainly rather than as "wrong password".
-  if (!user) return fail("google_no_account");
+  if (!user) {
+    await auditSignIn("auth.login.failed", null, { via: "google", reason: "no_account" });
+    return fail("google_no_account");
+  }
 
-  const ua = (await headers()).get("user-agent") ?? undefined;
-  const token = await createSession(user.id, { userAgent: ua });
+  const token = await createSession(user.id);
   await setSessionCookie(token);
   jar.set(LOCALE_COOKIE, user.locale, { maxAge: 365 * 86400, path: "/" });
 

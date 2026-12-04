@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { sealOtp, otpMatches } from "@/lib/otp-code";
 import { randomInt } from "node:crypto";
 import { withSystem } from "@/lib/db";
 import { loadPublicLink, clientIp } from "@/lib/booking-public";
@@ -53,7 +54,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ bslug: string 
       const nv = await c.query(
         `insert into booking_verifications (clinic_id, phone_e164, code, payload, expires_at)
          values ($1, $2, $3, $4, now() + interval '10 minutes') returning id`,
-        [data.clinic.id, v.phone_e164, code, JSON.stringify(v.payload)]
+        [data.clinic.id, v.phone_e164, sealOtp(code), JSON.stringify(v.payload)]
       );
       const lang = (v.payload as BookingPayload).locale === "en" ? "en" : "ar";
       const msg = await systemMessage(c, {
@@ -74,7 +75,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ bslug: string 
       return { error: "expired" as const, newVerificationId: nv.rows[0].id as string };
     }
     if (v.attempts >= 5) return { error: "too_many" as const };
-    if (v.code !== body.code!.trim()) {
+    if (!otpMatches(v.code, body.code)) {
       await c.query(`update booking_verifications set attempts = attempts + 1 where id = $1`, [v.id]);
       return { error: "wrong_code" as const };
     }

@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import type { PoolClient } from "pg";
-import { requireClinic, can } from "@/lib/auth";
+import { requireClinic, can, revokeSessionsIfNoAccess } from "@/lib/auth";
 import { createAuthToken } from "@/lib/invites";
 import { sendEmail, renderEmail } from "@/lib/email";
 import { appUrl } from "@/lib/urls";
@@ -382,7 +382,9 @@ export async function updateMemberAction(
     if (!workingHours) return { error: "invalid_hours" };
   }
 
-  return inClinic(access, async (c) => {
+  // Whose sessions to end once this commits, if it takes their last way in.
+  const after = { revoke: null as string | null };
+  const result = await inClinic(access, async (c): Promise<{ error?: string }> => {
     const target = (
       await c.query(
         `select cm.is_owner, cm.user_id, cm.active, cm.role, u.full_name
@@ -594,9 +596,12 @@ export async function updateMemberAction(
     if (patch.active === true && !target.active) {
       await emailMemberAccess(c, access.clinicId, slug, target.user_id, access.session.user.id);
     }
+    if (patch.active === false && target.active) after.revoke = target.user_id;
     revalidatePath(`/c/${slug}/settings/staff`);
     return {};
   });
+  if (!result.error && after.revoke) await revokeSessionsIfNoAccess(after.revoke);
+  return result;
 }
 
 /**
@@ -617,7 +622,8 @@ export async function deleteMemberAction(slug: string, memberId: string): Promis
   if (!z.string().uuid().safeParse(memberId).success) return { error: "not_found" };
   if (memberId === access.memberId) return { error: "forbidden_self" };
 
-  return inClinic(access, async (c) => {
+  const after = { revoke: null as string | null };
+  const result = await inClinic(access, async (c): Promise<{ error?: string }> => {
     const target = (
       await c.query(
         `select cm.is_owner, cm.user_id, cm.salary_schedule_id, u.full_name, u.email, ${memberHistorySql("cm")} as has_history
@@ -647,7 +653,10 @@ export async function deleteMemberAction(slug: string, memberId: string): Promis
       entityId: memberId,
       detail: { name: target.full_name, email: target.email },
     });
+    after.revoke = target.user_id;
     revalidatePath(`/c/${slug}/settings/staff`);
     return {};
   });
+  if (!result.error && after.revoke) await revokeSessionsIfNoAccess(after.revoke);
+  return result;
 }

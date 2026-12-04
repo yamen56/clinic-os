@@ -1,5 +1,7 @@
 import { headers } from "next/headers";
 import { withSystem } from "@/lib/db";
+import { ipFromHeaders } from "@/lib/request-meta";
+import { audit, auditView } from "@/lib/audit";
 
 /**
  * How many failures, over what window, before a door stops opening.
@@ -38,11 +40,7 @@ export type AuthScope = keyof typeof LIMITS;
  * limited at all.
  */
 export async function actionIp(): Promise<string> {
-  const h = await headers();
-  const chain = h.get("x-forwarded-for");
-  if (!chain) return h.get("x-real-ip")?.trim() || "local";
-  const parts = chain.split(",").map((p) => p.trim()).filter(Boolean);
-  return parts[parts.length - 1] || "local";
+  return ipFromHeaders(await headers()) ?? "local";
 }
 
 function keysFor(ip: string, email: string) {
@@ -104,4 +102,37 @@ export async function clearFailures(scope: AuthScope, email: string): Promise<vo
       `email:${email.toLowerCase()}`,
     ])
   );
+}
+
+/**
+ * A sign-in event that belongs to no clinic: a wrong password, a throttled
+ * account, a sign-out, a reset. Written with `clinic_id` null, so it reaches
+ * the agency at once and each clinic's Activity log through the member it is
+ * about.
+ *
+ * Only ever about an account that exists — the typed email is never stored,
+ * because people type their password into it. `once` writes at most one row
+ * an hour per account, for events an attacker can repeat at will (a throttled
+ * address answers every request the same way, and the log is append-only).
+ */
+export async function auditSignIn(
+  action: string,
+  userId: string | null,
+  detail: Record<string, unknown> = {},
+  opts: { once?: boolean } = {}
+): Promise<void> {
+  try {
+    await withSystem((c) =>
+      (opts.once ? auditView : audit)(c, {
+        userId,
+        action,
+        entity: userId ? "user" : "",
+        entityId: userId ?? "",
+        detail,
+      })
+    );
+  } catch (e) {
+    // Never let the record of a sign-in stop the sign-in, or its refusal.
+    console.error("[auth] audit failed:", (e as Error).message);
+  }
 }

@@ -33,6 +33,8 @@ import {
 } from "@/lib/esign/delivery";
 import { autoSignStaff } from "@/lib/esign/auto-sign";
 import { logDocEvent } from "@/lib/esign/events";
+import { ipFromHeaders } from "@/lib/request-meta";
+import { rateLimitPeek, rateLimitShared } from "@/lib/rate-limit-shared";
 import { emitDocumentTrigger } from "@/lib/esign/jobs";
 
 /**
@@ -48,11 +50,7 @@ const bad = (error: string) => ({ error });
 
 async function requestMeta() {
   const h = await headers();
-  const chain = h.get("x-forwarded-for");
-  const ip = chain
-    ? chain.split(",").map((p) => p.trim()).filter(Boolean).slice(-1)[0]
-    : h.get("x-real-ip");
-  return { ip: ip || null, userAgent: h.get("user-agent") };
+  return { ip: ipFromHeaders(h), userAgent: h.get("user-agent") };
 }
 
 // ------------------------------------------------------------------- create
@@ -1004,23 +1002,48 @@ export async function setKioskPinAction(slug: string, pin: string): Promise<{ er
   return {};
 }
 
+/**
+ * How many wrong PINs the signing tablet takes before it stops listening.
+ *
+ * The tablet is in a patient's hands when this is asked, and a 4-digit PIN is
+ * ten thousand guesses. Only failures count, so the owner typing it all day
+ * never runs out; after five in a quarter hour it refuses until the window
+ * turns, and every miss is in the audit log.
+ */
+const KIOSK_FAILS = 5;
+const KIOSK_WINDOW_MS = 15 * 60_000;
+
 /** Unlocks the in-clinic signing view. PIN if one is set, password otherwise. */
 export async function verifyKioskUnlockAction(
   slug: string,
   secret: string
-): Promise<{ ok: boolean }> {
+): Promise<{ ok: boolean; throttled?: boolean }> {
   const access = await requireClinic(slug);
+  const userId = access.session.user.id;
+  const key = `kiosk:${userId}`;
+  if (!(await rateLimitPeek(key, KIOSK_FAILS, KIOSK_WINDOW_MS))) return { ok: false, throttled: true };
   const { verifyPassword } = await import("@/lib/auth");
-  return inClinic(access, async (c) => {
+  const ok = await inClinic(access, async (c) => {
     const u = (
-      await c.query(`select kiosk_pin_hash, password_hash from users where id = $1`, [
-        access.session.user.id,
-      ])
+      await c.query(`select kiosk_pin_hash, password_hash from users where id = $1`, [userId])
     ).rows[0];
-    if (!u) return { ok: false };
+    if (!u) return false;
     const hash = u.kiosk_pin_hash ?? u.password_hash;
-    return { ok: verifyPassword(secret, hash) };
+    const good = verifyPassword(secret, hash);
+    if (!good) {
+      await audit(c, {
+        clinicId: access.clinicId,
+        userId,
+        impersonatedBy: access.session.impersonatedBy,
+        action: "auth.kiosk.failed",
+        entity: "user",
+        entityId: userId,
+      });
+    }
+    return good;
   });
+  if (!ok) await rateLimitShared(key, KIOSK_FAILS, KIOSK_WINDOW_MS);
+  return { ok };
 }
 
 // ------------------------------------------------------------ missing fields

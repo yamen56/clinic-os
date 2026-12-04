@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import type { DocumentEventType } from "./constants";
+import { ipFromHeaders } from "../request-meta";
 
 /**
  * The audit trail.
@@ -76,10 +77,7 @@ export async function loadDocEvents(
 
 /** The caller's address as our own proxy observed it — see booking-public.clientIp. */
 export function requestIp(req: Request): string | null {
-  const chain = req.headers.get("x-forwarded-for");
-  if (!chain) return req.headers.get("x-real-ip")?.trim() || null;
-  const parts = chain.split(",").map((p) => p.trim()).filter(Boolean);
-  return parts[parts.length - 1] || null;
+  return ipFromHeaders(req.headers);
 }
 
 export function requestUserAgent(req: Request): string | null {

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { rateLimit, clientIp } from "@/lib/booking-public";
-import { cookies, headers } from "next/headers";
+import { cookies } from "next/headers";
+import { auditSignIn } from "@/lib/auth-throttle";
 import { withSystem } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { createSession, setSessionCookie, landingPathFor, safeNextPath } from "@/lib/auth";
@@ -76,7 +77,10 @@ export async function POST(req: Request) {
   const identity = await exchangeAppleCode(code, saved.nonce);
   if (!identity) return fail("apple_failed");
   // An unverified address is only a claim — see the Google callback.
-  if (!identity.emailVerified) return fail("apple_unverified");
+  if (!identity.emailVerified) {
+    await auditSignIn("auth.login.failed", null, { via: "apple", reason: "unverified" });
+    return fail("apple_unverified");
+  }
 
   const outcome = await withSystem(async (c) => {
     /*
@@ -123,11 +127,13 @@ export async function POST(req: Request) {
   });
 
   // No invitation, no account. Said plainly rather than as "wrong password".
-  if (!outcome.user) return fail(outcome.reason ?? "apple_no_account");
+  if (!outcome.user) {
+    await auditSignIn("auth.login.failed", null, { via: "apple", reason: outcome.reason ?? "no_account" });
+    return fail(outcome.reason ?? "apple_no_account");
+  }
   const user = outcome.user;
 
-  const ua = (await headers()).get("user-agent") ?? undefined;
-  const token = await createSession(user.id, { userAgent: ua });
+  const token = await createSession(user.id);
   await setSessionCookie(token);
   jar.set(LOCALE_COOKIE, user.locale, { maxAge: 365 * 86400, path: "/" });
 

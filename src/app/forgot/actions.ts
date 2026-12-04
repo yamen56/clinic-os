@@ -4,7 +4,7 @@ import { withSystem } from "@/lib/db";
 import { createAuthToken, pruneAuthTokens } from "@/lib/invites";
 import { sendEmail, renderEmail, emailConfigured } from "@/lib/email";
 import { appUrl } from "@/lib/urls";
-import { actionIp, isThrottled, recordFailure } from "@/lib/auth-throttle";
+import { actionIp, isThrottled, recordFailure, auditSignIn } from "@/lib/auth-throttle";
 
 export type ForgotState = { sent?: boolean; devUrl?: string } | null;
 
@@ -69,11 +69,18 @@ export async function requestResetAction(
     });
     const sent = await sendEmail({ to: email, ...mail });
     if (!sent.ok && !sent.skipped) console.error("[reset email]", sent.error);
-    return link;
+    return { link, userId: user.id as string };
   });
+  if (url) await auditSignIn("auth.reset.requested", url.userId);
 
-  // Without a mail provider the link is shown on screen, so a locked-out owner
-  // can still recover. Never shown once email is configured.
-  if (url && !emailConfigured()) return { sent: true, devUrl: url };
+  /*
+    Without a mail provider the link is shown on screen, so a developer can
+    still get in. Never in production: there, "no provider" is a broken
+    deployment, and showing the link would hand any account to whoever typed
+    its address. The ops alert `email_unconfigured` says so instead.
+  */
+  if (url && !emailConfigured() && process.env.NODE_ENV !== "production") {
+    return { sent: true, devUrl: url.link };
+  }
   return { sent: true };
 }

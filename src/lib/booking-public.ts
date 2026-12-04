@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { withSystem } from "./db";
+import { ipFromHeaders } from "./request-meta";
 import { featureSql, patientChangesSql } from "./features";
 import { whiteLabelSql } from "./white-label";
 import {
@@ -300,10 +301,7 @@ export function linkServiceIds(data: PublicLink, raw: (string | null | undefined
  * limit never applied. Take the rightmost entry instead.
  */
 export function clientIp(req: Request): string {
-  const chain = req.headers.get("x-forwarded-for");
-  if (!chain) return req.headers.get("x-real-ip")?.trim() || "local";
-  const parts = chain.split(",").map((p) => p.trim()).filter(Boolean);
-  return parts[parts.length - 1] || "local";
+  return ipFromHeaders(req.headers) ?? "local";
 }
 
 /**

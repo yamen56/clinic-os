@@ -149,6 +149,7 @@ export async function collectFindings(): Promise<Finding[]> {
     webChecks,
     appErrorChecks,
     workerCapacityChecks,
+    securityChecks,
   ];
   for (const check of checks) {
     try {
@@ -168,6 +169,51 @@ export async function collectFindings(): Promise<Finding[]> {
     }
   }
   return found;
+}
+
+/**
+ * The settings the security posture depends on (docs/security/).
+ *
+ * Production only: a laptop without Resend or an encryption key is normal.
+ *
+ * Email is urgent because three doors depend on it — invitations, password
+ * resets, and (in HIPAA mode) the sign-in code. Without it the reset page used
+ * to show the reset link on screen to whoever asked; it no longer does, so a
+ * missing key now locks people out instead, and somebody has to know.
+ *
+ * The encryption key is a notice: nothing is broken, but WhatsApp login keys
+ * and e-invoicing secrets sit in the database in the clear, and so in every
+ * backup, until it is set.
+ */
+async function securityChecks(): Promise<Finding[]> {
+  if (process.env.NODE_ENV !== "production") return [];
+  const out: Finding[] = [];
+  if (!emailConfigured()) {
+    out.push({
+      key: "email_unconfigured",
+      severity: "urgent",
+      title: "Email is not configured, so nobody can be invited, reset a password or get a sign-in code",
+      detail: "RESEND_API_KEY is not set on the web service. sendEmail reports every message as skipped.",
+      impact: "New staff cannot accept invitations, forgotten passwords cannot be reset, and HIPAA-mode clinics cannot sign in on a new device.",
+      steps: ["Set RESEND_API_KEY (and EMAIL_FROM) on the web service in Railway.", "Send yourself a password reset to confirm it arrives."],
+    });
+  }
+  if (!process.env.APP_ENCRYPTION_KEY) {
+    out.push({
+      key: "app_encryption_key_missing",
+      severity: "notice",
+      title: "Stored credentials are not encrypted: APP_ENCRYPTION_KEY is not set",
+      detail:
+        "Without it, sealSecret (src/lib/crypto-secret.ts) stores values as they are: WhatsApp login keys and " +
+        "JoFotara device secrets are readable by anyone holding a database copy or backup.",
+      impact: "Nothing is broken today. A leaked backup would be enough to take over a clinic's WhatsApp.",
+      steps: [
+        "Generate a long random value and set APP_ENCRYPTION_KEY on the web and worker services (docs/security/encryption-and-keys.md).",
+        "Keep a copy offline: losing it means every clinic re-links WhatsApp.",
+      ],
+    });
+  }
+  return out;
 }
 
 /**

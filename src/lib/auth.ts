@@ -4,6 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import bcrypt from "bcryptjs";
 import type { PoolClient } from "pg";
 import { withSystem, readOneShot, safeLiteral } from "./db";
+import { requestMeta, trimUserAgent } from "./request-meta";
 import {
   accessLevelOf,
   allCapabilities,
@@ -168,7 +169,13 @@ function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
-type SessionOpts = { impersonatedBy?: string; userAgent?: string; supportVisitId?: string };
+type SessionOpts = {
+  impersonatedBy?: string;
+  userAgent?: string;
+  /** Where the sign-in came from. `createSession` reads it off the request. */
+  ip?: string;
+  supportVisitId?: string;
+};
 
 /**
  * Issues a session on a client the caller already holds, so that opening a
@@ -186,24 +193,58 @@ export async function insertSession(
 ): Promise<string> {
   const token = randomBytes(32).toString("hex");
   await c.query(
-    `insert into sessions (token_hash, user_id, impersonated_by, expires_at, user_agent, support_visit_id)
+    `insert into sessions (token_hash, user_id, impersonated_by, expires_at, user_agent, support_visit_id, ip)
      values ($1, $2, $3,
              coalesce((select expires_at from support_visits where id = $5),
                       now() + interval '${SESSION_DAYS} days'),
-             $4, $5)`,
+             $4, $5, $6)`,
     [
       hashToken(token),
       userId,
       opts.impersonatedBy ?? null,
-      opts.userAgent ?? null,
+      trimUserAgent(opts.userAgent),
       opts.supportVisitId ?? null,
+      opts.ip ?? null,
     ]
   );
   return token;
 }
 
 export async function createSession(userId: string, opts: SessionOpts = {}): Promise<string> {
-  return withSystem((c) => insertSession(c, userId, opts));
+  const meta = await requestMeta();
+  return withSystem((c) =>
+    insertSession(c, userId, {
+      ...opts,
+      ip: opts.ip ?? meta?.ip ?? undefined,
+      userAgent: opts.userAgent ?? meta?.userAgent ?? undefined,
+    })
+  );
+}
+
+/**
+ * Ends every session of somebody who no longer has anywhere to be.
+ *
+ * Disabling or removing a member used to leave their sessions alive for up to
+ * thirty days: the clinic was closed to them on their next request, but the
+ * cookie still opened `/`, `/api/me/*`, and any other clinic they had been in.
+ * After a member change this asks one question — does this person still have
+ * an active membership anywhere, or the agency? — and if not, signs them out
+ * everywhere. A doctor who still works at another branch keeps their session
+ * there; requireClinic already refuses them this one.
+ *
+ * withSystem, because sessions are visible only to their own user.
+ */
+export async function revokeSessionsIfNoAccess(userId: string): Promise<number> {
+  return withSystem(async (c) => {
+    const r = await c.query(
+      `delete from sessions s
+        where s.user_id = $1
+          and not exists (select 1 from users u where u.id = $1 and u.is_super_admin)
+          and not exists (select 1 from clinic_members cm where cm.user_id = $1 and cm.active)`,
+      [userId]
+    );
+    return r.rowCount ?? 0;
+  });
 }
 
 export async function setSessionCookie(token: string) {
