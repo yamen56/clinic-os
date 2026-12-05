@@ -14,6 +14,7 @@ import {
   loadPunches,
 } from "../src/lib/attendance/load";
 import { notifyUser } from "../src/lib/notify";
+import { deleteFiles } from "../src/lib/storage";
 import { NT, asLocale } from "../src/lib/notification-text";
 
 /*
@@ -194,4 +195,46 @@ export async function attendanceDayCounts(
     if (needsLook(d)) out.look++;
   }
   return out.late || out.absent || out.look ? out : null;
+}
+
+/** How long the photo safeguard's pictures are kept (0138). */
+export const ATTENDANCE_PHOTO_DAYS = 60;
+let lastPhotoPurge = 0;
+
+/**
+ * Deletes clock-in photos older than 60 days (HR step 3a): the bytes from
+ * storage first, then `purged_at` on the row — the punch itself never changes,
+ * and the row says a photo was taken and when it went. Whether or not the
+ * clinic still has the module or the photo setting on: a promise to keep them
+ * 60 days is a promise not to keep them longer. Hourly, at most 500 a run.
+ */
+export async function purgeAttendancePhotos(opts: { force?: boolean } = {}): Promise<number> {
+  if (!opts.force && Date.now() - lastPhotoPurge < 60 * 60_000) return 0;
+  lastPhotoPurge = Date.now();
+  const due = await withSystem(
+    async (c) =>
+      (
+        await c.query<{ punch_id: string; storage_path: string }>(
+          `select punch_id, storage_path from attendance_photos
+            where purged_at is null and created_at < now() - make_interval(days => $1)
+            order by created_at
+            limit 500`,
+          [ATTENDANCE_PHOTO_DAYS]
+        )
+      ).rows
+  );
+  if (!due.length) return 0;
+  try {
+    await deleteFiles(due.map((p) => p.storage_path));
+  } catch (e) {
+    console.error("[attendance] storage refused the photo purge:", (e as Error).message);
+    return 0;
+  }
+  const done = await withSystem(
+    async (c) =>
+      (await c.query(`update attendance_photos set purged_at = now() where punch_id = any($1::uuid[]) and purged_at is null`, [due.map((p) => p.punch_id)]))
+        .rowCount ?? 0
+  );
+  if (done) console.log(`[attendance] deleted ${done} clock-in photo(s) past ${ATTENDANCE_PHOTO_DAYS} days`);
+  return done;
 }

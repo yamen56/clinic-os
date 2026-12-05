@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { DateTime } from "luxon";
-import { Check, ChevronLeft, ChevronRight, Lock, LockOpen, LogIn, LogOut, Plus, X } from "lucide-react";
+import { Camera, Check, ChevronLeft, ChevronRight, Lock, LockOpen, LogIn, LogOut, Plus, X } from "lucide-react";
 import { useI18n } from "@/lib/i18n/client";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,7 @@ import { ConfirmDialog, Modal } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
 import { rangesText, type RotaRole } from "@/lib/rota";
 import { hm, type DayFlag, type DayStatus, type DaySummary, type MonthTotals, type Punch } from "@/lib/attendance/day";
-import type { Reason } from "@/lib/attendance/evidence";
+import { GOOD_REASONS, type Reason } from "@/lib/attendance/evidence";
 import { askFixAction, decideFixAction, lockMonthAction, markAction } from "./actions";
 
 /*
@@ -54,13 +54,33 @@ const STATUS_BADGE: Record<DayStatus, StatusKey> = {
 
 const CONF_DOT: Record<Punch["confidence"], StatusKey> = { verified: "ok", likely: "brand", check: "late" };
 
-export function PunchChip({ p, tz }: { p: Punch; tz: string }) {
+/** The photo safeguard's picture of a clock-in, for whoever runs the team. */
+function PhotoLink({ href }: { href: string }) {
+  const { t } = useI18n();
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener"
+      aria-label={t.attendance.viewPhoto}
+      title={t.attendance.viewPhoto}
+      className="grid h-7 w-7 shrink-0 place-items-center rounded-full border border-line text-ink-500 hover:bg-sunken hover:text-ink-900"
+      data-punch-photo
+    >
+      <Camera className="h-3.5 w-3.5" />
+    </a>
+  );
+}
+
+const photoHref = (slug: string, punchId: string) => `/api/c/${slug}/attendance/photo/${punchId}`;
+
+export function PunchChip({ p, tz, slug }: { p: Punch; tz: string; /** Set where the viewer may see the photo. */ slug?: string }) {
   const { t } = useI18n();
   const { time } = useFmt(tz);
   const doubtful = p.confidence === "check" && !p.accepted && !p.voided;
   const label = `${t.attendance.punchKind[p.kind]} ${time(p.at)} · ${p.way === "fix" ? t.attendance.ways.fix : t.attendance.conf[p.accepted ? "verified" : p.confidence]}`;
   const Icon = p.kind === "in" ? LogIn : LogOut;
-  return (
+  const chip = (
     <span
       title={label}
       aria-label={label}
@@ -79,6 +99,14 @@ export function PunchChip({ p, tz }: { p: Punch; tz: string }) {
         />
       )}
     </span>
+  );
+  return slug && p.photo ? (
+    <span className="inline-flex items-center gap-1">
+      {chip}
+      <PhotoLink href={photoHref(slug, p.id)} />
+    </span>
+  ) : (
+    chip
   );
 }
 
@@ -272,6 +300,7 @@ export type LookItem =
       reasons: Reason[];
       distanceM: number | null;
       own: boolean;
+      photo: boolean;
     };
 
 export function AttendanceBoard({
@@ -362,11 +391,12 @@ export function AttendanceBoard({
                     {item.type === "fix"
                       ? item.reason
                       : [
-                          ...item.reasons.filter((r) => r !== "in_fence" && r !== "network").map((r) => T.reasons[r]),
+                          ...item.reasons.filter((r) => !GOOD_REASONS.has(r)).map((r) => T.reasons[r]),
                           ...(item.distanceM !== null && item.reasons.includes("outside_fence") ? [T.away.replace("{m}", String(item.distanceM))] : []),
                         ].join(" · ")}
                   </div>
                 </div>
+                {item.type === "punch" && item.photo && <PhotoLink href={photoHref(slug, item.id)} />}
                 {!item.own && (
                   <div className="flex gap-2">
                     <Button size="sm" variant="outline" onClick={() => decide(item, false)} loading={busy === `${item.id}:false`} data-att-no>
@@ -400,7 +430,7 @@ export function AttendanceBoard({
                 </Link>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {r.day.punches.map((p) => (
-                    <PunchChip key={p.id} p={p} tz={tz} />
+                    <PunchChip key={p.id} p={p} tz={tz} slug={slug} />
                   ))}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -606,7 +636,7 @@ export function Timesheet({
                     const doubtful = p.confidence === "check" && !p.accepted && !p.voided;
                     return (
                       <span key={p.id} className="inline-flex items-center gap-1">
-                        <PunchChip p={p} tz={tz} />
+                        <PunchChip p={p} tz={tz} slug={team ? slug : undefined} />
                         {canMark && doubtful && (
                           <>
                             <Button size="sm" variant="ghost" onClick={() => act(`a:${p.id}`, () => markAction(slug, { kind: "accept", punchId: p.id, reason: "" }))} loading={busy === `a:${p.id}`} data-ts-accept={p.id}>

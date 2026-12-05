@@ -1,10 +1,12 @@
 import { redirect } from "next/navigation";
+import { cookies } from "next/headers";
 import { guardCap } from "@/lib/guard";
 import { can } from "@/lib/auth";
 import { inClinic } from "@/lib/clinic-api";
 import { dictForClinic } from "@/lib/i18n";
 import { PageHeader } from "@/components/ui/card";
 import { loadAttendancePeople, loadAttendanceSettings } from "@/lib/attendance/load";
+import { SCREEN_COOKIE, parseScreenCookie } from "@/lib/attendance/desk-code";
 import { AttendanceSettingsClient } from "./settings-client";
 
 /**
@@ -31,6 +33,16 @@ export default async function HrSettingsPage({ params }: { params: Promise<{ slu
       label: n.label,
       lastSeen: n.last_seen_at ? new Date(n.last_seen_at).toISOString() : null,
     }));
+    const screens = (
+      await c.query(
+        `select id, name, last_seen_at from attendance_screens where clinic_id = $1 and revoked_at is null order by created_at`,
+        [access.clinicId]
+      )
+    ).rows.map((x: { id: string; name: string; last_seen_at: Date | null }) => ({
+      id: x.id,
+      name: x.name,
+      lastSeen: x.last_seen_at ? new Date(x.last_seen_at).toISOString() : null,
+    }));
     const people = (await loadAttendancePeople(c, access.clinicId)).map((p) => ({
       id: p.id,
       name: p.name,
@@ -38,8 +50,11 @@ export default async function HrSettingsPage({ params }: { params: Promise<{ slu
       mustClock: p.mustClock,
       deal: p.deal,
     }));
-    return { settings, networks, people };
+    return { settings, networks, screens, people };
   });
+
+  const paired = parseScreenCookie((await cookies()).get(SCREEN_COOKIE)?.value);
+  const thisScreen = paired && data.screens.some((x) => x.id === paired.id) ? paired.id : null;
 
   return (
     <>
@@ -50,6 +65,8 @@ export default async function HrSettingsPage({ params }: { params: Promise<{ slu
         tz={access.clinic.timezone}
         settings={data.settings}
         networks={data.networks}
+        screens={data.screens}
+        thisScreen={thisScreen}
         people={data.people}
       />
     </>

@@ -385,6 +385,16 @@ async function buildFixture(su: Client, tag: string, seq: number): Promise<Fixtu
     `insert into attendance_months (clinic_id, month, locked_by) values ($1, date_trunc('month', current_date - 40)::date, $2) returning clinic_id as id`,
     [clinic, user]
   );
+  // The reception (HR, 0138): a paired screen, and a photo with that punch.
+  await q(
+    `insert into attendance_screens (clinic_id, name, secret, token_hash)
+     values ($1, 'Reception', 'test-secret', md5(random()::text)) returning id`,
+    [clinic]
+  );
+  await q(
+    `insert into attendance_photos (punch_id, clinic_id, storage_path) values ($1, $2, 'test/attendance.jpg') returning punch_id as id`,
+    [punch.id, clinic]
+  );
   // A repeating series (0126) and a family (0127).
   await q(
     `insert into appointment_series (clinic_id, patient_id, every, unit, planned, created_by)

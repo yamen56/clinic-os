@@ -8,7 +8,7 @@ import { clinicNow } from "@/lib/dates";
 import { parseWeeklyHours } from "@/lib/hours";
 import { cellFor, coverageFor, inRanges, loadRotaContext, loadRotaPeople, rangesText, weekStartOf, type DayCell } from "@/lib/rota";
 import { loadAttendanceSettings, loadClockState } from "@/lib/attendance/load";
-import { clockingOpen } from "@/lib/attendance/settings";
+import { phoneCanClock } from "@/lib/attendance/settings";
 import { HrClient, type OnCallNow } from "./hr-client";
 import { ClockCard } from "./attendance/clock-card";
 
@@ -49,12 +49,17 @@ export default async function HrPage({
   const clock = await inClinic(access, async (c) => {
     if (!access.memberId || access.isImpersonating) return null;
     const settings = await loadAttendanceSettings(c, access.clinicId);
-    if (!clockingOpen(settings) || !settings.ways.includes("phone")) return null;
+    if (!phoneCanClock(settings)) return null;
     const [me] = await loadRotaPeople(c, access.clinicId, access.memberId);
     if (!me) return null;
     const ctx = await loadRotaContext(c, access.clinicId, today, today, access.memberId);
     const cell = cellFor(me, today, tz, ctx);
-    return { state: await loadClockState(c, access.clinicId, access.memberId), today: cell.state === "work" ? rangesText(cell.ranges) : null };
+    return {
+      state: await loadClockState(c, access.clinicId, access.memberId),
+      today: cell.state === "work" ? rangesText(cell.ranges) : null,
+      ways: { phone: settings.ways.includes("phone"), desk: settings.ways.includes("desk") },
+      photo: settings.photo,
+    };
   });
 
   const data = await inClinic(access, async (c) => {
@@ -96,7 +101,7 @@ export default async function HrPage({
       <PageHeader title={team ? t.hr.title : t.hr.myTitle} sub={team ? t.hr.sub : t.hr.mySub} />
       {clock && (
         <div className="mb-4">
-          <ClockCard key={clock.state.last?.at ?? "none"} slug={slug} tz={tz} state={clock.state} today={clock.today} />
+          <ClockCard key={clock.state.last?.at ?? "none"} slug={slug} tz={tz} state={clock.state} today={clock.today} ways={clock.ways} photo={clock.photo} />
         </div>
       )}
       {data && (

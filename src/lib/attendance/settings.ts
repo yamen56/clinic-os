@@ -7,8 +7,14 @@
  * read the same defaults.
  */
 
-/** The ways a person can clock in. Step 2 ships the phone; later steps add the rest. */
-export const CLOCK_WAYS = ["phone"] as const;
+/**
+ * The ways a person can clock in:
+ *   phone  on their own phone at the clinic (location + the clinic's internet);
+ *   desk   the reception screen's code, scanned or typed on their phone;
+ *   kiosk  their name and PIN on the reception screen itself.
+ * The fingerprint device comes later, on the same punches.
+ */
+export const CLOCK_WAYS = ["phone", "desk", "kiosk"] as const;
 export type ClockWay = (typeof CLOCK_WAYS)[number];
 
 export const GRACE_CHOICES = [0, 5, 10, 15] as const;
@@ -23,6 +29,8 @@ export type AttendanceSettings = {
   lat: number | null;
   lng: number | null;
   radiusM: number;
+  /** The extra safeguard: a photo with every clock-in. Off unless the owner turns it on. */
+  photo: boolean;
 };
 
 export const DEFAULT_ATTENDANCE: AttendanceSettings = {
@@ -32,6 +40,7 @@ export const DEFAULT_ATTENDANCE: AttendanceSettings = {
   lat: null,
   lng: null,
   radiusM: 150,
+  photo: false,
 };
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -50,11 +59,15 @@ export function parseAttendance(raw: unknown): AttendanceSettings {
     lat: lat !== null && Math.abs(lat) <= 90 ? lat : null,
     lng: lng !== null && Math.abs(lng) <= 180 ? lng : null,
     radiusM: radius !== null && radius >= 50 && radius <= 2000 ? Math.round(radius) : DEFAULT_ATTENDANCE.radiusM,
+    photo: o.photo === true,
   };
 }
 
 /** Whether people can clock in at all: on, with at least one way chosen. */
 export const clockingOpen = (s: AttendanceSettings) => s.on && s.ways.length > 0;
+
+/** Whether a person's own phone has anything to do: its location, or typing the screen's code. */
+export const phoneCanClock = (s: AttendanceSettings) => s.on && (s.ways.includes("phone") || s.ways.includes("desk"));
 
 export type ClockMode = "auto" | "always" | "never";
 

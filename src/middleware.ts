@@ -105,6 +105,8 @@ export const config = {
     "/v/:path*",
     // The order a clinic sends its lab: authorises itself with its key, and each open draws a PDF.
     "/lab-order/:path*",
+    // The reception screen (HR, 0138): carries its own cookie, nobody signed in, and polls for its code.
+    "/attend/:path*",
     "/invite/:path*",
     "/reset/:path*",
     "/login",

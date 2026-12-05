@@ -13,7 +13,10 @@ import { clinicNow } from "@/lib/dates";
 import { notifyUser } from "@/lib/notify";
 import { NT, asLocale } from "@/lib/notification-text";
 import { ipFromHeaders, trimUserAgent } from "@/lib/request-meta";
-import { cleanFix, judgePhone, type Confidence, type Reason } from "@/lib/attendance/evidence";
+import { cleanFix, judgeDesk, judgePhone, type Confidence, type Judgement, type Reason } from "@/lib/attendance/evidence";
+import { decodePhoto, lastCountedKind, lockMemberPunches, recordPunch, tellTeamAboutPunch } from "@/lib/attendance/punch";
+import { SCREEN_COOKIE, digitsMatch, hashScreenToken, newScreenSecret, newScreenToken, tokenMatches } from "@/lib/attendance/desk-code";
+import { rateLimitShared } from "@/lib/rate-limit-shared";
 import {
   loadAttendanceSettings,
   monthLocked,
@@ -75,18 +78,35 @@ const clockSchema = z.object({
   fix: z.unknown().optional(),
   /** They read what is recorded, on their first clock-in. */
   noticeOk: z.boolean().optional(),
+  /** The reception screen's code: scanned (screen + token) or typed (four digits). */
+  desk: z
+    .object({ screen: z.string().uuid().optional(), token: z.string().max(40).optional(), digits: z.string().max(8).optional() })
+    .optional(),
+  /** The photo safeguard: a JPEG data URL from the front camera. */
+  photo: z.string().max(900_000).optional(),
 });
 
-export type ClockResult = { error?: Err; confidence?: Confidence; reasons?: Reason[]; at?: string };
+export type ClockResult = { error?: Err | "bad_code" | "too_many"; confidence?: Confidence; reasons?: Reason[]; at?: string };
 
+/**
+ * Clocking in or out from the person's own phone: by where it is (the phone
+ * way), or by the reception screen's code (the desk way) — whichever the owner
+ * turned on. The server decides how far to believe it; the page never does.
+ */
 export async function clockAction(slug: string, input: z.input<typeof clockSchema>): Promise<ClockResult> {
   const access = await requireClinic(slug);
   if (!can(access, "hr") || !access.memberId || access.isImpersonating) return { error: "forbidden" };
   const parsed = clockSchema.safeParse(input);
   if (!parsed.success) return { error: "invalid" };
-  const { kind, noticeOk } = parsed.data;
+  const { kind, noticeOk, desk } = parsed.data;
   const fix = cleanFix(parsed.data.fix);
+  const photo = parsed.data.photo ? decodePhoto(parsed.data.photo) : null;
+  if (parsed.data.photo && !photo) return { error: "invalid" };
   const memberId = access.memberId;
+  const byCode = !!desk && (!!desk.token || !!desk.digits);
+
+  // Four typed digits are guessable: a few tries, then a wait.
+  if (desk?.digits && !(await rateLimitShared(`deskcode:${access.session.user.id}`, 6, 10 * 60_000))) return { error: "too_many" };
 
   const h = await headers();
   const ip = ipFromHeaders(h);
@@ -102,10 +122,10 @@ export async function clockAction(slug: string, input: z.input<typeof clockSchem
 
   const r = await inClinic(access, async (c): Promise<ClockResult> => {
     const settings = await loadAttendanceSettings(c, access.clinicId);
-    if (!clockingOpen(settings) || !settings.ways.includes("phone")) return { error: "off" };
+    if (!clockingOpen(settings)) return { error: "off" };
+    if (byCode ? !settings.ways.includes("desk") : !settings.ways.includes("phone")) return { error: "off" };
 
-    // Serialise this person's presses: two taps must not make two clock-ins.
-    await c.query(`select pg_advisory_xact_lock(hashtext('att:' || $1::text))`, [memberId]);
+    await lockMemberPunches(c, memberId);
 
     const me = (await c.query(`select attendance_notice_at from clinic_members where id = $1`, [memberId])).rows[0];
     if (!me?.attendance_notice_at) {
@@ -113,18 +133,9 @@ export async function clockAction(slug: string, input: z.input<typeof clockSchem
       await c.query(`update clinic_members set attendance_notice_at = now() where id = $1 and attendance_notice_at is null`, [memberId]);
     }
 
-    // In or out follows the last punch that counts (voided ones do not).
-    const last = (
-      await c.query(
-        `select p.kind from attendance_punches p
-          where p.clinic_id = $1 and p.member_id = $2 and p.at > now() - interval '20 hours'
-            and not exists (select 1 from attendance_fixes f where f.punch_id = p.id and f.kind = 'void' and f.status = 'approved')
-          order by p.at desc limit 1`,
-        [access.clinicId, memberId]
-      )
-    ).rows[0] as { kind: "in" | "out" } | undefined;
-    if (kind === "in" && last?.kind === "in") return { error: "already_in" };
-    if (kind === "out" && last?.kind !== "in") return { error: "not_in" };
+    const last = await lastCountedKind(c, access.clinicId, memberId);
+    if (kind === "in" && last === "in") return { error: "already_in" };
+    if (kind === "out" && last !== "in") return { error: "not_in" };
 
     const network = await onClinicNetwork(c, access.clinicId, ip);
     if (network) await c.query(`update clinic_networks set last_seen_at = now() where id = $1`, [network]);
@@ -136,37 +147,54 @@ export async function clockAction(slug: string, input: z.input<typeof clockSchem
         [access.clinicId, memberId, device, today, tz]
       )
     ).rowCount! > 0;
+    const photoState = { required: settings.photo, taken: !!photo };
 
-    const j = judgePhone({
-      fix,
-      clinic: { lat: settings.lat, lng: settings.lng, radiusM: settings.radiusM },
-      onNetwork: !!network,
-      sharedDevice: shared,
-    });
-    const evidence = {
-      device,
-      ...(fix ? { lat: fix.lat, lng: fix.lng, accuracy: Math.round(fix.accuracy) } : {}),
-      ...(j.distanceM !== null ? { distanceM: j.distanceM } : {}),
-      ...(network ? { network } : {}),
-    };
-    const ins = await c.query(
-      `insert into attendance_punches (clinic_id, member_id, kind, way, confidence, reasons, evidence, ip, user_agent, created_by)
-       values ($1, $2, $3, 'phone', $4, $5, $6::jsonb, $7, $8, $9) returning id, at`,
-      [access.clinicId, memberId, kind, j.confidence, j.reasons, JSON.stringify(evidence), ip, ua, access.session.user.id]
-    );
-
-    if (j.confidence === "check") {
-      const name = access.session.user.fullName;
-      await tellTeam(
-        c,
-        access,
-        access.session.user.id,
-        (L) => ({ title: kind === "in" ? L.attCheckIn(name) : L.attCheckOut(name), body: L.attCheckBody }),
-        `/c/${slug}/hr/attendance`,
-        `att-check:${ins.rows[0].id}`
-      );
+    let j: Judgement;
+    let evidence: Record<string, unknown>;
+    if (byCode) {
+      const screens = (
+        await c.query(`select id, secret, last_ip from attendance_screens where clinic_id = $1 and revoked_at is null`, [access.clinicId])
+      ).rows as { id: string; secret: string; last_ip: string | null }[];
+      const screen = desk!.token
+        ? screens.find((x) => x.id === desk!.screen && tokenMatches(x.secret, desk!.token!))
+        : screens.find((x) => digitsMatch(x.secret, desk!.digits!));
+      if (!screen) return { error: "bad_code" };
+      // On the clinic's internet: one of its networks, or the address the screen itself is on.
+      const sameAsScreen = !!ip && !!screen.last_ip && networkKey(ip) === networkKey(screen.last_ip);
+      j = judgeDesk({ onNetwork: !!network || sameAsScreen, sharedDevice: shared, photo: photoState });
+      evidence = { device, screen: screen.id, code: desk!.token ? "scan" : "typed", ...(network ? { network } : {}) };
+    } else {
+      j = judgePhone({
+        fix,
+        clinic: { lat: settings.lat, lng: settings.lng, radiusM: settings.radiusM },
+        onNetwork: !!network,
+        sharedDevice: shared,
+        photo: photoState,
+      });
+      evidence = {
+        device,
+        ...(fix ? { lat: fix.lat, lng: fix.lng, accuracy: Math.round(fix.accuracy) } : {}),
+        ...(j.distanceM !== null ? { distanceM: j.distanceM } : {}),
+        ...(network ? { network } : {}),
+      };
     }
-    return { confidence: j.confidence, reasons: j.reasons, at: new Date(ins.rows[0].at).toISOString() };
+
+    const punch = await recordPunch(c, {
+      clinicId: access.clinicId,
+      memberId,
+      kind,
+      way: byCode ? "desk" : "phone",
+      judgement: j,
+      evidence,
+      ip,
+      userAgent: ua,
+      createdBy: access.session.user.id,
+      photo,
+    });
+    if (j.confidence === "check") {
+      await tellTeamAboutPunch(c, { clinicId: access.clinicId, slug, punchId: punch.id, kind, name: access.session.user.fullName, aboutUserId: access.session.user.id });
+    }
+    return { confidence: j.confidence, reasons: j.reasons, at: new Date(punch.at).toISOString() };
   });
 
   if (!r.error) {
@@ -420,11 +448,12 @@ export async function lockMonthAction(slug: string, month: string, lock: boolean
 
 const settingsSchema = z.object({
   on: z.boolean(),
-  ways: z.array(z.enum(["phone"])).max(3),
+  ways: z.array(z.enum(["phone", "desk", "kiosk"])).max(3),
   graceMin: z.number().int().refine((n) => (GRACE_CHOICES as readonly number[]).includes(n)),
   radiusM: z.number().int().refine((n) => (RADIUS_CHOICES as readonly number[]).includes(n)),
   lat: z.number().min(-90).max(90).nullable(),
   lng: z.number().min(-180).max(180).nullable(),
+  photo: z.boolean(),
 });
 
 /** The owner's terms: whether attendance is on, how people clock in, where the clinic is. */
@@ -501,6 +530,61 @@ export async function removeNetworkAction(slug: string, id: string): Promise<{ e
       entity: "clinic",
       entityId: access.clinicId,
       detail: { ip: networkKey(del.rows[0].ip), label: del.rows[0].label },
+    });
+  });
+  return {};
+}
+
+/**
+ * This browser, as the clinic's reception screen. It is given a cookie and
+ * nothing else: the screen page (/attend) needs nobody signed in, so the
+ * receptionist logging out does not take the code off the wall.
+ */
+export async function pairScreenAction(slug: string, name: string): Promise<{ error?: Err; id?: string }> {
+  const access = await requireClinic(slug);
+  if (!can(access, "settings.staff") || !can(access, "hr") || access.isImpersonating) return { error: "forbidden" };
+  const label = name.replace(/\s+/g, " ").trim().slice(0, 60);
+  const token = newScreenToken();
+  const ip = ipFromHeaders(await headers());
+  const id = await inClinic(access, async (c) => {
+    const ins = await c.query(
+      `insert into attendance_screens (clinic_id, name, secret, token_hash, paired_by, last_seen_at, last_ip)
+       values ($1, $2, $3, $4, $5, now(), $6) returning id`,
+      [access.clinicId, label, newScreenSecret(), hashScreenToken(token), access.session.user.id, ip]
+    );
+    await audit(c, {
+      clinicId: access.clinicId,
+      userId: access.session.user.id,
+      impersonatedBy: access.session.impersonatedBy,
+      action: "attendance.screen_pair",
+      entity: "clinic",
+      entityId: access.clinicId,
+      detail: { screenId: ins.rows[0].id, name: label },
+    });
+    return ins.rows[0].id as string;
+  });
+  (await cookies()).set(SCREEN_COOKIE, `${id}.${token}`, { httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: 60 * 60 * 24 * 730 });
+  return { id };
+}
+
+export async function revokeScreenAction(slug: string, id: string): Promise<{ error?: Err }> {
+  const access = await requireClinic(slug);
+  if (!can(access, "settings.staff") || !can(access, "hr")) return { error: "forbidden" };
+  if (!z.string().uuid().safeParse(id).success) return { error: "not_found" };
+  await inClinic(access, async (c) => {
+    const u = await c.query(
+      `update attendance_screens set revoked_at = now() where id = $1 and clinic_id = $2 and revoked_at is null returning name`,
+      [id, access.clinicId]
+    );
+    if (!u.rowCount) return;
+    await audit(c, {
+      clinicId: access.clinicId,
+      userId: access.session.user.id,
+      impersonatedBy: access.session.impersonatedBy,
+      action: "attendance.screen_revoke",
+      entity: "clinic",
+      entityId: access.clinicId,
+      detail: { screenId: id, name: u.rows[0].name },
     });
   });
   return {};

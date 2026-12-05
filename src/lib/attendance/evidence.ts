@@ -28,7 +28,15 @@ export type Reason =
   | "no_clinic_location"
   | "network_but_far"
   | "shared_device"
-  | "auto_out";
+  | "auto_out"
+  | "desk_code"
+  | "screen_network"
+  | "kiosk_pin"
+  | "photo"
+  | "no_photo";
+
+/** Reasons that only say what went right: left out when telling somebody why a clock-in needs a look. */
+export const GOOD_REASONS: ReadonlySet<Reason> = new Set<Reason>(["in_fence", "network", "desk_code", "screen_network", "photo"]);
 
 export type Fix = { lat: number; lng: number; accuracy: number };
 
@@ -59,6 +67,8 @@ export type PhoneSignals = {
   onNetwork: boolean;
   /** This phone already clocked somebody else in today. */
   sharedDevice: boolean;
+  /** The owner asked for a photo with every clock-in, and whether one came. */
+  photo?: { required: boolean; taken: boolean };
 };
 
 export type Judgement = { confidence: Confidence; reasons: Reason[]; distanceM: number | null };
@@ -87,12 +97,50 @@ export function judgePhone(s: PhoneSignals): Judgement {
   }
   if (s.onNetwork) reasons.push(place === "out" ? "network_but_far" : "network");
   if (s.sharedDevice) reasons.push("shared_device");
+  const noPhoto = photoReason(s.photo, reasons);
 
   let confidence: Confidence;
-  if (s.sharedDevice || place === "out") confidence = "check";
+  if (s.sharedDevice || place === "out" || noPhoto) confidence = "check";
   else if (place === "in" && s.onNetwork) confidence = "verified";
   else if (place === "in" || s.onNetwork) confidence = "likely";
   else confidence = "check";
 
   return { confidence, reasons, distanceM: distance };
+}
+
+/** Adds photo / no_photo; true when one was asked for and none came. */
+function photoReason(p: { required: boolean; taken: boolean } | undefined, reasons: Reason[]): boolean {
+  if (p?.taken) reasons.push("photo");
+  if (p?.required && !p.taken) {
+    reasons.push("no_photo");
+    return true;
+  }
+  return false;
+}
+
+/**
+ * The reception screen's code, scanned or typed on the person's phone. The
+ * code proves they saw the screen within the last minute; a photo of it sent
+ * to somebody at home would too, for those seconds — so it is verified only
+ * when the phone is also on the clinic's internet (or the screen's own address).
+ */
+export function judgeDesk(s: { onNetwork: boolean; sharedDevice: boolean; photo?: { required: boolean; taken: boolean } }): Judgement {
+  const reasons: Reason[] = ["desk_code"];
+  if (s.onNetwork) reasons.push("screen_network");
+  if (s.sharedDevice) reasons.push("shared_device");
+  const noPhoto = photoReason(s.photo, reasons);
+  const confidence: Confidence = s.sharedDevice || noPhoto ? "check" : s.onNetwork ? "verified" : "likely";
+  return { confidence, reasons, distanceM: null };
+}
+
+/**
+ * Name and PIN on the reception screen. The place is certain — the screen is
+ * the clinic's — but a PIN can be shared, so it is likely; with a photo taken
+ * at that moment, verified.
+ */
+export function judgeKiosk(s: { photo?: { required: boolean; taken: boolean } }): Judgement {
+  const reasons: Reason[] = ["kiosk_pin"];
+  const noPhoto = photoReason(s.photo, reasons);
+  const confidence: Confidence = noPhoto ? "check" : s.photo?.taken ? "verified" : "likely";
+  return { confidence, reasons, distanceM: null };
 }

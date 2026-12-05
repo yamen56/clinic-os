@@ -72,7 +72,8 @@ export default async function AttendancePage({
     ).rows;
     const doubtful = (
       await c.query(
-        `select p.id, p.member_id, u.full_name, p.kind, p.at, p.reasons, p.way, p.evidence->>'distanceM' as distance
+        `select p.id, p.member_id, u.full_name, p.kind, p.at, p.reasons, p.way, p.evidence->>'distanceM' as distance,
+                exists (select 1 from attendance_photos ph where ph.punch_id = p.id and ph.purged_at is null) as photo
            from attendance_punches p
            join clinic_members m on m.id = p.member_id
            join users u on u.id = m.user_id
@@ -111,6 +112,7 @@ export default async function AttendancePage({
           reasons: p.reasons,
           distanceM: p.distance === null ? null : Number(p.distance),
           own: p.member_id === access.memberId && !access.isOwner,
+          photo: p.photo === true,
         })
       ),
     ];

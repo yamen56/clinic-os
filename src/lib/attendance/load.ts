@@ -67,10 +67,11 @@ export async function loadPunches(
 ): Promise<RawPunch[]> {
   return (
     await c.query(
-      `select id, member_id, kind, at, way, confidence, reasons, evidence
-         from attendance_punches
-        where clinic_id = $1 and ${BETWEEN("at")} and ($5::uuid is null or member_id = $5)
-        order by at`,
+      `select p.id, p.member_id, p.kind, p.at, p.way, p.confidence, p.reasons, p.evidence,
+              exists (select 1 from attendance_photos ph where ph.punch_id = p.id and ph.purged_at is null) as photo
+         from attendance_punches p
+        where p.clinic_id = $1 and ${BETWEEN("p.at")} and ($5::uuid is null or p.member_id = $5)
+        order by p.at`,
       [clinicId, from, to, tz, memberId ?? null]
     )
   ).rows as RawPunch[];

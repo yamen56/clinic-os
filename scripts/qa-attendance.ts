@@ -335,6 +335,7 @@ async function main() {
     await d.waitForURL((u) => !u.pathname.includes(nurse.member), { timeout: 30000 }).catch(() => {});
     check(!d.url().includes(nurse.member) && !(await seen(d)).includes("QA Nurse"), "the desk cannot open somebody else's timesheet");
     await open(d, "/hr/attendance");
+    await d.waitForURL((u) => u.pathname.endsWith(`/hr/attendance/${desk.member}`), { timeout: 30000 }).catch(() => {});
     check(new URL(d.url()).pathname.endsWith(`/hr/attendance/${desk.member}`), "the attendance tab takes the desk to their own month");
 
     const m = await signIn(browser, "manager", { geo: HERE, ip: CLINIC_IP });

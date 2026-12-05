@@ -23,6 +23,8 @@ export type RawPunch = {
   confidence: Confidence;
   reasons: string[];
   evidence?: Record<string, unknown>;
+  /** A photo safeguard picture is on file (and not yet purged). */
+  photo?: boolean;
 };
 
 export type RawFix = {
@@ -51,6 +53,8 @@ export type Punch = {
   voided: boolean;
   /** The approved fix that added it. */
   fixId: string | null;
+  /** A photo was taken with it, still on file. */
+  photo: boolean;
 };
 
 const iso = (v: Date | string) => (v instanceof Date ? v.toISOString() : new Date(v).toISOString());
@@ -70,6 +74,7 @@ export function applyFixes(punches: RawPunch[], fixes: RawFix[]): Punch[] {
     accepted: accepted.has(p.id),
     voided: voided.has(p.id),
     fixId: null,
+    photo: p.photo === true,
   }));
   for (const f of approved) {
     if (f.kind !== "add" || !f.at || !f.punch_kind) continue;
@@ -83,6 +88,7 @@ export function applyFixes(punches: RawPunch[], fixes: RawFix[]): Punch[] {
       accepted: true,
       voided: false,
       fixId: f.id,
+      photo: false,
     });
   }
   return out.sort((a, b) => a.at.localeCompare(b.at));
