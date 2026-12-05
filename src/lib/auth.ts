@@ -95,6 +95,12 @@ export type ClinicProfile = {
   hipaaMode: boolean;
   /** Minutes without use before a screen locks, in HIPAA mode (migration 0133). */
   idleLockMinutes: number;
+  /**
+   * Attendance is on with the phone as a way to clock in (HR, 0137) — so the
+   * installed app asks for location with the rest. The module still decides
+   * whether anybody sees HR at all.
+   */
+  phoneClock: boolean;
 };
 
 export type Membership = ClinicProfile & {
@@ -352,7 +358,8 @@ const CLINIC_JSON = `json_build_object(
   'logoPath', cl.logo_path, 'defaultLocale', cl.default_locale,
   'subscriptionStatus', cl.subscription_status, 'vocabulary', cl.vocabulary,
   'features', cl.features, 'deletedAt', cl.deleted_at, 'groupId', cl.group_id,
-  'hipaaMode', cl.hipaa_mode, 'idleLockMinutes', cl.idle_lock_minutes
+  'hipaaMode', cl.hipaa_mode, 'idleLockMinutes', cl.idle_lock_minutes,
+  'phoneClock', coalesce((cl.attendance->>'on')::boolean, false) and coalesce(cl.attendance->'ways' ? 'phone', false)
 )`;
 
 type SessionRow = {

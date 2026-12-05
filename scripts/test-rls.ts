@@ -369,6 +369,22 @@ async function buildFixture(su: Client, tag: string, seq: number): Promise<Fixtu
      values ($1, $2, current_date, 'work', '[["09:00","14:00"]]', $3) returning id`,
     [clinic, member, user]
   );
+  // Attendance (HR, 0137): a network, a punch, a fix on it, a locked month.
+  await q(`insert into clinic_networks (clinic_id, ip, label) values ($1, '203.0.113.' || floor(random() * 250)::int, 'Reception') returning id`, [clinic]);
+  const punch = await q(
+    `insert into attendance_punches (clinic_id, member_id, kind, way, confidence, reasons, created_by)
+     values ($1, $2, 'in', 'phone', 'likely', '{in_fence}', $3) returning id`,
+    [clinic, member, user]
+  );
+  await q(
+    `insert into attendance_fixes (clinic_id, member_id, kind, punch_id, reason, asked_by)
+     values ($1, $2, 'accept', $3, 'test', $4) returning id`,
+    [clinic, member, punch.id, user]
+  );
+  await q(
+    `insert into attendance_months (clinic_id, month, locked_by) values ($1, date_trunc('month', current_date - 40)::date, $2) returning clinic_id as id`,
+    [clinic, user]
+  );
   // A repeating series (0126) and a family (0127).
   await q(
     `insert into appointment_series (clinic_id, patient_id, every, unit, planned, created_by)

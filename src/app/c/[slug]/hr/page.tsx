@@ -6,8 +6,11 @@ import { dictForClinic } from "@/lib/i18n";
 import { PageHeader } from "@/components/ui/card";
 import { clinicNow } from "@/lib/dates";
 import { parseWeeklyHours } from "@/lib/hours";
-import { cellFor, coverageFor, inRanges, loadRotaContext, loadRotaPeople, weekStartOf, type DayCell } from "@/lib/rota";
+import { cellFor, coverageFor, inRanges, loadRotaContext, loadRotaPeople, rangesText, weekStartOf, type DayCell } from "@/lib/rota";
+import { loadAttendanceSettings, loadClockState } from "@/lib/attendance/load";
+import { clockingOpen } from "@/lib/attendance/settings";
 import { HrClient, type OnCallNow } from "./hr-client";
+import { ClockCard } from "./attendance/clock-card";
 
 /**
  * HR (2026-12-05), step 1: the rota.
@@ -38,6 +41,21 @@ export default async function HrPage({
   const days = Array.from({ length: 7 }, (_, i) => start.plus({ days: i }).toISODate()!);
   // Somebody without a membership (a support visit) has no rota of their own.
   const memberId = team ? undefined : (access.memberId ?? null);
+
+  /*
+    The clock, for whoever has a membership here while the owner has turned
+    attendance on (HR step 2). Read whatever week is on screen: it is about now.
+  */
+  const clock = await inClinic(access, async (c) => {
+    if (!access.memberId || access.isImpersonating) return null;
+    const settings = await loadAttendanceSettings(c, access.clinicId);
+    if (!clockingOpen(settings) || !settings.ways.includes("phone")) return null;
+    const [me] = await loadRotaPeople(c, access.clinicId, access.memberId);
+    if (!me) return null;
+    const ctx = await loadRotaContext(c, access.clinicId, today, today, access.memberId);
+    const cell = cellFor(me, today, tz, ctx);
+    return { state: await loadClockState(c, access.clinicId, access.memberId), today: cell.state === "work" ? rangesText(cell.ranges) : null };
+  });
 
   const data = await inClinic(access, async (c) => {
     if (memberId === null) return null;
@@ -76,6 +94,11 @@ export default async function HrPage({
   return (
     <>
       <PageHeader title={team ? t.hr.title : t.hr.myTitle} sub={team ? t.hr.sub : t.hr.mySub} />
+      {clock && (
+        <div className="mb-4">
+          <ClockCard key={clock.state.last?.at ?? "none"} slug={slug} tz={tz} state={clock.state} today={clock.today} />
+        </div>
+      )}
       {data && (
         <HrClient
           /* A fresh client after every save: the action revalidates this page and its props are the truth. */

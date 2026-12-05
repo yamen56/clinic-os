@@ -473,7 +473,9 @@ export function Shell({
     // The team chat is a tab of Conversations, not a page inside it.
     !(here[0] === "conversations" && here[1] === "team" && here.length === 2) &&
     // A report is a tab of Reports, reached from the strip, not a page inside it.
-    !(here[0] === "reports" && here.length === 2);
+    !(here[0] === "reports" && here.length === 2) &&
+    // So are HR's attendance and settings (a person's timesheet is a page inside attendance).
+    !(here[0] === "hr" && here.length === 2);
   const upHref = here.length > 1 ? `${base}/${here.slice(0, -1).join("/")}` : (visible[0]?.href ?? base);
   const trailBack = useBackHref(upHref, base);
   const backHref = settingsSection ? `${base}/settings` : trailBack;

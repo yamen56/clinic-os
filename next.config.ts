@@ -102,10 +102,13 @@ const securityHeaders = (pixel = false) => [
     too — the dental chart takes an intraoral camera's picture straight into
     the patient's file — and gets the same rule for the same reason. Everything
     else stays shut.
+
+    Location (HR, 2026-12-05) is asked for by the same rule: a clock-in on the
+    phone sends where it was pressed, once, and only when the person presses it.
   */
   {
     key: "Permissions-Policy",
-    value: "camera=(self), microphone=(self), geolocation=(), payment=(), usb=(), interest-cohort=()",
+    value: "camera=(self), microphone=(self), geolocation=(self), payment=(), usb=(), interest-cohort=()",
   },
   /*
     Two years, subdomains included. Both hosts are HTTPS-only already, so this

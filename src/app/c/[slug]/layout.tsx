@@ -262,7 +262,7 @@ export default async function ClinicLayout({
       */}
       <ServiceWorkerRegistrar />
       {/* The installed app asks, once, for what it needs: notifications, camera, microphone (2026-11-20). */}
-      {!access.isImpersonating && <PermissionsPrompt />}
+      {!access.isImpersonating && <PermissionsPrompt location={access.clinic.phoneClock && access.caps.hr === true} />}
       <AutosaveGuard userId={access.session.user.id} />
       {/* HIPAA mode: the screen locks after the clinic's minutes without use (migration 0133). */}
       {clinic.hipaaMode && (

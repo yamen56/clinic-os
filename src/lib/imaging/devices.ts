@@ -4,6 +4,7 @@ import type { PoolClient } from "pg";
 import { withCtx, withSystem } from "@/lib/db";
 import { featureSql } from "@/lib/features";
 import { rateLimitShared } from "@/lib/rate-limit-shared";
+import { ipFromHeaders } from "@/lib/request-meta";
 
 /**
  * A clinic's machines, and how they prove who they are.
@@ -132,7 +133,8 @@ export async function deviceAuth(
     );
     const d = r.rows[0];
     if (d && !d.revoked_at) {
-      const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || null;
+      // The rightmost hop, like everywhere else: the leftmost is whatever the caller wrote.
+      const ip = ipFromHeaders(req.headers);
       await c.query(`update clinic_devices set last_seen_at = now(), last_ip = $2 where id = $1`, [d.id, ip]);
     }
     return d;

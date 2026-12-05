@@ -21,14 +21,14 @@
 */
 
 import { useEffect, useState } from "react";
-import { Bell, Camera, Check, Mic, type LucideIcon } from "lucide-react";
+import { Bell, Camera, Check, MapPin, Mic, type LucideIcon } from "lucide-react";
 import { useI18n } from "@/lib/i18n/client";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { subscribeThisDevice } from "@/components/push-manager";
 
 type Perm = "granted" | "denied" | "prompt" | "unsupported" | "working";
-type Kind = "notifications" | "camera" | "microphone";
+type Kind = "notifications" | "camera" | "microphone" | "location";
 
 const KEY = "clinicti:permissions-asked";
 const LATER_MS = 3 * 24 * 3600_000;
@@ -84,11 +84,26 @@ function remember(v: string) {
   }
 }
 
-export function PermissionsPrompt() {
+async function locationState(): Promise<Perm> {
+  if (typeof navigator === "undefined" || !navigator.geolocation) return "unsupported";
+  try {
+    const p = await navigator.permissions?.query({ name: "geolocation" as PermissionName });
+    return p ? (p.state as Perm) : "prompt";
+  } catch {
+    return "prompt";
+  }
+}
+
+/**
+ * `location`: the clinic clocks its staff in by phone (HR, 2026-12-05), so the
+ * phone's position is asked for with the rest — and read only at the moment
+ * of a clock-in after that.
+ */
+export function PermissionsPrompt({ location = false }: { location?: boolean }) {
   const { t } = useI18n();
   const P = t.permissions;
   const [open, setOpen] = useState(false);
-  const [state, setState] = useState<Record<Kind, Perm>>({ notifications: "unsupported", camera: "unsupported", microphone: "unsupported" });
+  const [state, setState] = useState<Record<Kind, Perm>>({ notifications: "unsupported", camera: "unsupported", microphone: "unsupported", location: "unsupported" });
 
   useEffect(() => {
     if (!installed()) return;
@@ -101,6 +116,7 @@ export function PermissionsPrompt() {
         notifications: await notificationState(),
         camera: await mediaState("camera"),
         microphone: await mediaState("microphone"),
+        location: location ? await locationState() : "unsupported",
       };
       if (!live) return;
       setState(s);
@@ -110,7 +126,7 @@ export function PermissionsPrompt() {
     return () => {
       live = false;
     };
-  }, []);
+  }, [location]);
 
   const set = (k: Kind, v: Perm) => setState((cur) => ({ ...cur, [k]: v }));
 
@@ -119,6 +135,14 @@ export function PermissionsPrompt() {
     if (k === "notifications") {
       const r = await subscribeThisDevice();
       set(k, r === "on" ? "granted" : r === "blocked" ? "denied" : "prompt");
+      return;
+    }
+    if (k === "location") {
+      navigator.geolocation.getCurrentPosition(
+        () => set(k, "granted"),
+        (e) => set(k, e.code === e.PERMISSION_DENIED ? "denied" : "prompt"),
+        { timeout: 15_000 }
+      );
       return;
     }
     try {
@@ -136,6 +160,7 @@ export function PermissionsPrompt() {
     { k: "notifications", icon: Bell, label: P.notifications, hint: P.notificationsHint },
     { k: "camera", icon: Camera, label: P.camera, hint: P.cameraHint },
     { k: "microphone", icon: Mic, label: P.microphone, hint: P.microphoneHint },
+    { k: "location", icon: MapPin, label: P.location, hint: P.locationHint },
   ];
   const shown = rows.filter((r) => state[r.k] !== "unsupported");
   const left = shown.some((r) => state[r.k] === "prompt" || state[r.k] === "working");

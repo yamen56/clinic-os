@@ -21,6 +21,7 @@ import { enquiriesNotBooked, treatmentSessionsDue } from "./coordinator";
 import { stockAlerts } from "./stock-alerts";
 import { bulkReadWatch } from "./bulk-reads";
 import { purgeFileBin } from "./file-bin";
+import { attendanceWatch } from "./attendance";
 
 /**
  * Threads that arrived addressed by identity rather than number, every ten
@@ -679,6 +680,7 @@ export function startScheduler() {
       postRecurringExpenses,
       bulkReadWatch,
       purgeFileBin,
+      attendanceWatch,
     ]) {
       try {
         await fn();

@@ -13,6 +13,7 @@ import {
   quietUntil,
 } from "../src/lib/notification-kinds";
 import { NT, asLocale, clock, when, type NLocale } from "../src/lib/notification-text";
+import { attendanceDayCounts } from "./attendance";
 
 /**
  * Notification delivery + the scheduled digests + the instant appointment alerts.
@@ -685,6 +686,8 @@ export async function sendDigest(c: PoolClient, alert: DigestAlert, now: DateTim
       recipient who may not see it and has nothing else to hear about is sent
       nothing at all rather than an empty line.
     */
+    // Who was late, absent or needs a look today (HR), for whoever runs the team.
+    const att = weekly ? null : await attendanceDayCounts(c, alert.clinic_id, alert.timezone).catch(() => null);
     for (const m of members) {
       const maySeeMoney = capsOf(m)["invoices.analytics"] === true;
       if (!maySeeMoney && !activity) continue;
@@ -697,7 +700,10 @@ export async function sendDigest(c: PoolClient, alert: DigestAlert, now: DateTim
         body:
           (weekly
             ? L.weekBody(stats.completed, stats.no_show, stats.cancelled, stats.new_patients)
-            : L.dayEndBody(stats.completed, stats.no_show)) + money,
+            : L.dayEndBody(stats.completed, stats.no_show)) +
+          money +
+          (att && capsOf(m)["hr.team"] ? `
+${L.attDayLine(att.late, att.absent, att.look)}` : ""),
         url: `/c/${alert.slug}`,
         dedupeKey: `${alert.kind}:${alert.id}:${today}`,
       });

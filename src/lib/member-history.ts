@@ -31,5 +31,7 @@ export function memberHistorySql(alias: string): string {
     or exists (select 1 from visit_records x where x.doctor_member_id = ${id})
     or exists (select 1 from waitlist_entries x where x.doctor_member_id = ${id})
     or exists (select 1 from booking_links x where x.doctor_member_id = ${id})
+    or exists (select 1 from attendance_punches x where x.member_id = ${id})
+    or exists (select 1 from attendance_fixes x where x.member_id = ${id})
   )`;
 }
