@@ -156,7 +156,7 @@ export function Shell({
   otherClinics?: OtherClinic[];
   /** A dental clinic's labs: whether it keeps any, and how much work is back late. */
   labs: { kept: boolean; late: number };
-  /** An aesthetic clinic's products and stock: whether it has the face chart, and how many products run low. */
+  /** The clinic's stock: whether it has the module, and how many products run low. */
   stock: { kept: boolean; low: number };
   /** `hasFullControl(access)` — an owner, or somebody on `full` access. */
   fullControl: boolean;
@@ -271,7 +271,7 @@ export function Shell({
     { key: "devices", href: `${base}/devices`, show: caps.patients && (devices.connected || devices.waiting > 0), badge: devices.waiting },
     /* Once a dental clinic keeps a lab (Settings → Dental labs): what is out, back, and owed. The badge is work back late. */
     { key: "labs", href: `${base}/labs`, show: labs.kept && (caps["patients.charts"] || caps.invoices), badge: labs.late },
-    /* The face chart's products and stock. The badge is what runs low. */
+    /* Stock: what is on the shelf. The badge is what runs low. */
     { key: "stock", href: `${base}/stock`, show: stock.kept && caps.stock, badge: stock.low },
     ...(caps.invoices ? [] : [finance]),
     /*

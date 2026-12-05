@@ -12,7 +12,7 @@ import type { Billed } from "@/lib/charts/dental/billing-server";
 import { toEvent } from "@/lib/charts/dental/db";
 import { FACE_TREATMENT_BY_KEY, type Area, type Family, type FaceTreatment, type FaceVariant, type MarkDetail, type TreatmentLook } from "./catalog";
 import { loadClinicTreatments } from "./treatments";
-import { loadMarkProducts, loadStockProducts, withoutCosts, type MarkProduct, type StockProduct } from "./stock";
+import { loadMarkProducts, loadStockProducts, withoutCosts, type MarkProduct, type StockProduct } from "../../stock";
 import { loadPatientPackages, loadPlans, type PackagePlan, type PatientPackage } from "./packages";
 
 type Person = { id: string; name: string };

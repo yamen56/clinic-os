@@ -1,8 +1,8 @@
 import { DateTime } from "luxon";
 import { withSystem } from "./db";
 import { licensed } from "./features";
-import { loadStockAttention, type StockAttention } from "../src/lib/charts/face/stock";
-import { productAmount } from "../src/lib/charts/face/catalog";
+import { loadStockAttention, type StockAttention } from "../src/lib/stock";
+import { productAmount } from "../src/lib/stock-units";
 import { notifyUser, staffMembersInRoles } from "../src/lib/notify";
 import { resolveCapabilities, type MemberRole } from "../src/lib/permissions";
 import { NT, asLocale, type NLocale } from "../src/lib/notification-text";
@@ -32,7 +32,7 @@ function line(L: (typeof NT)[NLocale], locale: NLocale, a: StockAttention): stri
 }
 
 /**
- * The face chart's products running low or out, and batches about to expire or
+ * Stock running low or out, and batches about to expire or
  * expired on the shelf (2026-11-07: "make everything more connected").
  *
  * The Stock page already showed all of it, to whoever thought to open it. This
@@ -44,7 +44,7 @@ function line(L: (typeof NT)[NLocale], locale: NLocale, a: StockAttention): stri
  */
 export async function stockAlerts(opts: { force?: boolean } = {}) {
   await withSystem(async (c) => {
-    const clinics = (await c.query(`select cl.id, cl.slug, cl.timezone from clinics cl where ${licensed("aesthetic")}`)).rows;
+    const clinics = (await c.query(`select cl.id, cl.slug, cl.timezone from clinics cl where ${licensed("stock")}`)).rows;
     for (const clinic of clinics) {
       const hour = DateTime.now().setZone(clinic.timezone).hour;
       if (!opts.force && (hour < FIRST_HOUR || hour >= LAST_HOUR)) continue;

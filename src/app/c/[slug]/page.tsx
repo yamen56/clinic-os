@@ -17,7 +17,7 @@ import { DayStrip, LiveClock, type DayDot } from "./day-clock";
 import { hmToMin, parseWeeklyHours, rangesForDay } from "@/lib/hours";
 import { TodoList } from "./todo-card";
 import { StockLines } from "./stock-card";
-import { loadStockAttention } from "@/lib/charts/face/stock";
+import { loadStockAttention } from "@/lib/stock";
 import { owedSql } from "@/lib/invoices";
 import { dueBackCount } from "@/lib/due-back";
 import { setupChecklist, type SetupItem } from "@/lib/setup-checklist";
@@ -259,7 +259,7 @@ export default async function DashboardPage({ params }: { params: Promise<{ slug
             )
           ).rows
         : [];
-    const stock = a.clinic.features.aesthetic && can(a, "stock") ? await loadStockAttention(c, a.clinicId) : [];
+    const stock = can(a, "stock") ? await loadStockAttention(c, a.clinicId) : [];
     return { appts, stats, hoursRaw, week, tomorrowRows, next, dueBack, setup, todo, stock };
   });
 

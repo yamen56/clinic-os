@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ChevronRight, Package } from "lucide-react";
 import { fmtDateOnly } from "@/lib/dates";
 import { productAmount } from "@/lib/charts/face/catalog";
-import type { StockAttention } from "@/lib/charts/face/stock";
+import type { StockAttention } from "@/lib/stock";
 import type { Dict } from "@/lib/i18n/en";
 
 /** Items named under the line before the rest are left to the Stock page. */

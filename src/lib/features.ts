@@ -45,6 +45,12 @@ export const FEATURES = [
   */
   "aesthetic",
   /*
+    Stock (0085; every clinic since 0135, Yamen 2026-12-05): what is on the
+    shelf, deliveries in, what each service uses and what to order. On for
+    every clinic and in every plan; the agency can switch it off for one.
+  */
+  "stock",
+  /*
     The treatment coordinator (2026-11-09, a test): the system books a
     patient's next session itself — packages, courses, the doctor's "come
     back in…" — invites where the next visit is not clear, and follows up
@@ -170,8 +176,9 @@ const FEATURE_CAPS: Record<Feature, Capability[]> = {
   // Off, the chart's tab is gone from every file. Recording on it is
   // `patients.charts`, shared by the charts — see CHART_FEATURES.
   dental: [],
-  // Its products and stock are its own; recording on it is `patients.charts`, shared.
-  aesthetic: ["stock"],
+  // Recording on it is `patients.charts`, shared. Its products are Stock's, which every clinic has.
+  aesthetic: [],
+  stock: ["stock"],
   // Not a screen of its own: it acts through automations and the Treatments list.
   coordinator: [],
   // The rest gate their own screens and sends on the feature directly, because

@@ -1,18 +1,30 @@
 /**
- * The face chart's products and stock (0085), on the server.
+ * The clinic's stock, on the server (0085; every clinic since 0135).
  *
  * On hand is never stored: it is the sum of the moves, per batch and per
- * product, so a number on the screen can always be taken apart. A treatment
- * takes its units from the batch that expires first; with nothing on hand it
- * still records — the product was already injected — as a move with no batch
- * at the product's last cost, which the Stock page shows as used without stock.
+ * product, so a number on the screen can always be taken apart. Units are taken
+ * from the batch that expires first; with nothing on hand a use still records —
+ * the product was already used — as a move with no batch at the product's last
+ * cost, which the Stock page shows as used without stock and the next delivery
+ * settles.
+ *
+ * What takes units out:
+ *   - the face chart's product picks (takeStock, which also prices them into the
+ *     doctor's share — chart_mark_products);
+ *   - a service's supplies, when chart work is done or a service is billed on
+ *     its own (the database does this: 0135 triggers and stock_take_invoice);
+ *   - a person on the Stock page: used, wasted, expired, or a count.
+ * The rules themselves (expiring first, the no-batch line, handing back) live in
+ * SQL, stock_take and stock_put_back, so every one of those obeys the same ones.
+ *
+ * Relative imports only: the worker loads this file (worker/stock-alerts.ts).
  */
 
 import type { PoolClient } from "pg";
-import type { ProductUnit } from "./catalog";
+import { PRODUCT_CATEGORIES, PRODUCT_UNITS, type ProductCategory, type ProductUnit } from "./stock-units";
 
-export type { ProductUnit };
-export const PRODUCT_UNITS: ProductUnit[] = ["u", "ml", "syringe", "vial", "thread", "piece"];
+export { PRODUCT_CATEGORIES, PRODUCT_UNITS };
+export type { ProductCategory, ProductUnit };
 
 /** How soon an expiry is worth saying. */
 export const EXPIRY_WARN_DAYS = 60;
@@ -29,7 +41,7 @@ export type StockBatch = {
   /** Taken on credit (0099): what is still owed for it. Null when it was paid on the day; 0 once settled. */
   owed: number | null;
   note: string;
-  /** Past its date, by the clinic's clock. Still on hand, but the last thing a treatment takes. */
+  /** Past its date, by the clinic's clock. Still on hand, but the last thing a use takes. */
   expired: boolean;
   /** Nothing has happened to it since it came in, which is what lets it be deleted. */
   untouched: boolean;
@@ -38,8 +50,10 @@ export type StockBatch = {
 export type StockProduct = {
   id: string;
   name: string;
+  category: ProductCategory;
   companyId: string | null;
   company: string | null;
+  /** The face chart's treatments it is offered on. Empty for everything else. */
   treatments: string[];
   unit: ProductUnit;
   packSize: number;
@@ -49,13 +63,19 @@ export type StockProduct = {
   active: boolean;
   /** Everything received, less everything used, returned and adjusted. Below zero: used without stock. */
   onHand: number;
-  /** What a treatment can still take: on hand, less whatever sits in an expired batch. */
+  /** What can still be used: on hand, less whatever sits in an expired batch. */
   usable: number;
   /** On hand but past its date. */
   expired: number;
   /** Stock has moved at least once, so "none left" means it ran out rather than never came. */
   everStocked: boolean;
-  /** The batch the next treatment takes from: the one that expires first, with units left. */
+  /** Units used in the last 30 days, less any handed back: what a month takes. */
+  used30: number;
+  /** What is on the shelf is worth, at what each batch cost. */
+  value: number;
+  /** How many services on the price list use it. */
+  services: number;
+  /** The batch the next use takes from: the one that expires first, with units left. */
   next: { lot: string; expiresOn: string | null } | null;
   batches: StockBatch[];
 };
@@ -75,11 +95,12 @@ export type Company = {
 };
 
 const day = (v: unknown): string | null => (v ? String(v).slice(0, 10) : null);
+const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /** Today by the clinic's clock, as SQL. A batch that expires today is still good today. */
-const clinicToday = (clinic: string) => `(now() at time zone (select timezone from clinics where id = ${clinic}))::date`;
+const clinicToday = (clinic: string) => `stock_today(${clinic})`;
 
-/** Units a treatment can still take, for the product aliased `p`. The no-batch line counts: it is what is owed. */
+/** Units that can still be used, for the product aliased `p`. The no-batch line counts: it is what is owed. */
 export const usableSql = (p: string, clinic: string) =>
   `coalesce((select sum(m.qty) from stock_moves m left join stock_batches b on b.id = m.batch_id
      where m.product_id = ${p}.id and (b.expires_on is null or b.expires_on >= ${clinicToday(clinic)})), 0)`;
@@ -87,8 +108,6 @@ export const usableSql = (p: string, clinic: string) =>
 /**
  * "Running low", once.
  *
- * The nav badge and the page's chips used to answer this separately and disagree:
- * the badge wanted a warning level set, the chip also counted anything at zero.
  * A product in use counts when what it can still give is at or below its warning
  * level, which with no level set means run out. One that has never had stock is
  * not counted: it has not run out of anything, and a clinic listing its products
@@ -99,7 +118,8 @@ export const needsRestockSql = (p: string, clinic: string) =>
      and ${usableSql(p, clinic)} <= coalesce(${p}.low_stock, 0)`;
 
 /** The same rule, for a product already loaded. */
-export const needsRestock = (p: StockProduct) => p.active && p.everStocked && p.usable <= (p.lowStock ?? 0);
+export const needsRestock = (p: Pick<StockProduct, "active" | "everStocked" | "usable" | "lowStock">) =>
+  p.active && p.everStocked && p.usable <= (p.lowStock ?? 0);
 
 /**
  * The clinic's products with what is on hand, batch by batch, in one statement.
@@ -108,10 +128,14 @@ export const needsRestock = (p: StockProduct) => p.active && p.everStocked && p.
  */
 export async function loadStockProducts(c: PoolClient, clinicId: string, opts: { activeOnly?: boolean; withBatches?: boolean } = {}): Promise<StockProduct[]> {
   const r = await c.query(
-    `select p.id, p.name, p.company_id, co.name as company, p.treatments, p.unit, p.pack_size, p.low_stock, p.last_cost, p.active,
+    `select p.id, p.name, p.category, p.company_id, co.name as company, p.treatments, p.unit, p.pack_size, p.low_stock, p.last_cost, p.active,
             coalesce((select sum(m.qty) from stock_moves m where m.product_id = p.id), 0)::float as on_hand,
             ${usableSql("p", "$1")}::float as usable,
             exists (select 1 from stock_moves m where m.product_id = p.id) as ever_stocked,
+            coalesce((select -sum(m.qty) from stock_moves m
+                       where m.product_id = p.id and m.kind in ('use', 'return') and m.at > now() - interval '30 days'), 0)::float as used30,
+            (select count(*)::int from service_supplies ss join services s on s.id = ss.service_id and s.active
+              where ss.product_id = p.id) as services,
             (select coalesce(json_agg(b order by b.expires_on nulls last, b.received_on, b.created_at), '[]'::json)
                from (select sb.id, sb.lot, sb.expires_on::text as expires_on, sb.received_on::text as received_on, sb.qty::float as qty,
                             sb.unit_cost::float as unit_cost, sb.expense_id, sb.note, sb.created_at,
@@ -138,7 +162,7 @@ export async function loadStockProducts(c: PoolClient, clinicId: string, opts: {
       onHand: Number(b.on_hand),
       unitCost: Number(b.unit_cost),
       expenseId: (b.expense_id as string) ?? null,
-      owed: b.owed == null ? null : Math.max(0, Math.round(Number(b.owed) * 100) / 100),
+      owed: b.owed == null ? null : Math.max(0, round2(Number(b.owed))),
       note: (b.note as string) ?? "",
       expired: !!b.expired,
       untouched: !!b.untouched,
@@ -147,6 +171,7 @@ export async function loadStockProducts(c: PoolClient, clinicId: string, opts: {
     return {
       id: x.id,
       name: x.name,
+      category: x.category,
       companyId: x.company_id ?? null,
       company: x.company ?? null,
       treatments: x.treatments ?? [],
@@ -157,8 +182,11 @@ export async function loadStockProducts(c: PoolClient, clinicId: string, opts: {
       active: !!x.active,
       onHand: Number(x.on_hand),
       usable: Number(x.usable),
-      expired: Math.max(0, Math.round((Number(x.on_hand) - Number(x.usable)) * 100) / 100),
+      expired: Math.max(0, round2(Number(x.on_hand) - Number(x.usable))),
       everStocked: !!x.ever_stocked,
+      used30: Math.max(0, round2(Number(x.used30))),
+      value: round2(batches.reduce((s, b) => s + Math.max(0, b.onHand) * b.unitCost, 0)),
+      services: Number(x.services),
       next: next ? { lot: next.lot, expiresOn: next.expiresOn } : null,
       batches,
     };
@@ -173,7 +201,7 @@ export async function loadStockProducts(c: PoolClient, clinicId: string, opts: {
  * to read, and leaving it out of the screen does not keep it out of the page.
  */
 export function withoutCosts(p: StockProduct): StockProduct {
-  return { ...p, lastCost: null, batches: p.batches.map((b) => ({ ...b, unitCost: 0, expenseId: null, owed: null, note: "" })) };
+  return { ...p, lastCost: null, value: 0, batches: p.batches.map((b) => ({ ...b, unitCost: 0, expenseId: null, owed: null, note: "" })) };
 }
 
 export async function loadCompanies(c: PoolClient, clinicId: string): Promise<Company[]> {
@@ -181,7 +209,7 @@ export async function loadCompanies(c: PoolClient, clinicId: string): Promise<Co
     `select co.id, co.name, co.phone, co.note, co.active,
             (select count(*)::int from aesthetic_products p where p.company_id = co.id) as products,
             coalesce((select sum(b.qty * b.unit_cost) from stock_batches b join aesthetic_products p on p.id = b.product_id
-                       where p.company_id = co.id), 0)::float as spent,
+                       where p.company_id = co.id and (b.expense_id is not null or b.bill_id is not null)), 0)::float as spent,
             coalesce((select sum(sbl.amount - coalesce((select sum(e.amount) from expenses e where e.bill_id = sbl.id), 0))
                         from supplier_bills sbl where sbl.company_id = co.id), 0)::float as owed
        from aesthetic_companies co where co.clinic_id = $1 order by co.sort, co.name`,
@@ -194,116 +222,38 @@ export async function loadCompanies(c: PoolClient, clinicId: string): Promise<Co
     note: x.note,
     active: !!x.active,
     products: Number(x.products),
-    spent: Math.round(Number(x.spent) * 100) / 100,
-    owed: Math.max(0, Math.round(Number(x.owed) * 100) / 100),
+    spent: round2(Number(x.spent)),
+    owed: Math.max(0, round2(Number(x.owed))),
   }));
 }
 
-const round2 = (n: number) => Math.round(n * 100) / 100;
-
 /**
- * A treatment takes `qty` units of a product: from the batch that expires
- * first, then the next; whatever is not on hand is taken at the product's last
- * cost with no batch. The cost is frozen on the treatment (chart_mark_products).
- *
- * Expired batches come last, not never. Sorting by date alone made the oldest
- * expired vial the first thing every treatment took. The doctor is warned on the
- * chart, but what they say was used is recorded, because it was: a product that
- * has gone into a patient is a fact the record has to hold, however it got there.
- *
- * The product row is locked first, so two treatments saved at once never take
- * the same last units.
+ * A face chart treatment takes `qty` units of a product the doctor picked, the
+ * cost frozen on the treatment (chart_mark_products) for the doctor's share.
+ * The taking itself is stock_take's (0135): expiring first, expired last, the
+ * rest on the no-batch line at the last cost, the product row locked.
  */
 export async function takeStock(c: PoolClient, clinicId: string, productId: string, qty: number, markId: string, by: string): Promise<{ cost: number }> {
-  const p = (await c.query(`select last_cost from aesthetic_products where id = $1 and clinic_id = $2 for update`, [productId, clinicId])).rows[0];
-  const batches = (
-    await c.query(
-      `select b.id, b.unit_cost::float as unit_cost,
-              coalesce((select sum(m.qty) from stock_moves m where m.batch_id = b.id), 0)::float as on_hand
-         from stock_batches b
-        where b.product_id = $1 and b.clinic_id = $2
-        order by coalesce(b.expires_on < ${clinicToday("$2")}, false), b.expires_on nulls last, b.received_on, b.created_at`,
-      [productId, clinicId]
-    )
-  ).rows as { id: string; unit_cost: number; on_hand: number }[];
-  let left = qty;
-  let cost = 0;
-  for (const b of batches) {
-    if (left <= 0) break;
-    if (b.on_hand <= 0) continue;
-    const take = Math.min(left, b.on_hand);
-    await c.query(
-      `insert into stock_moves (clinic_id, product_id, batch_id, kind, qty, unit_cost, mark_id, by_user) values ($1, $2, $3, 'use', $4, $5, $6, $7)`,
-      [clinicId, productId, b.id, -take, b.unit_cost, markId, by]
-    );
-    cost += take * b.unit_cost;
-    left = round2(left - take);
-  }
-  if (left > 0) {
-    const unit = p?.last_cost == null ? 0 : Number(p.last_cost);
-    await c.query(
-      `insert into stock_moves (clinic_id, product_id, batch_id, kind, qty, unit_cost, mark_id, by_user) values ($1, $2, null, 'use', $3, $4, $5, $6)`,
-      [clinicId, productId, -left, unit, markId, by]
-    );
-    cost += left * unit;
-  }
-  cost = round2(cost);
+  const cost = Number(
+    (await c.query(`select stock_take($1, $2, $3, $4, null, null, $5, '') as cost`, [clinicId, productId, qty, markId, by])).rows[0].cost
+  );
   await c.query(`insert into chart_mark_products (clinic_id, mark_id, product_id, qty, cost) values ($1, $2, $3, $4, $5)`, [clinicId, markId, productId, qty, cost]);
   return { cost };
 }
 
-/**
- * Units left stranded on the no-batch line go to the deliveries that settled it.
- *
- * A treatment recorded with nothing on hand overdraws that line, and the next
- * delivery settles it out of its own batch. Voiding the treatment afterwards puts
- * the units back on the line, where no treatment can reach them, and leaves the
- * delivery short by as much. See 0092, which repaired what had already happened.
- */
-async function settleStranded(c: PoolClient, clinicId: string, productId: string, by: string): Promise<void> {
-  let owing = Number((await c.query(`select coalesce(sum(qty), 0) as n from stock_moves where product_id = $1 and batch_id is null`, [productId])).rows[0].n);
-  if (owing <= 0) return;
-  const settled = (
-    await c.query(
-      `select batch_id, -sum(qty)::float as amount, max(unit_cost)::float as unit_cost
-         from stock_moves
-        where product_id = $1 and batch_id is not null and kind = 'adjust'
-          and reason in ('used before it was received', 'voided after it was settled')
-        group by batch_id
-        order by max(at) desc`,
-      [productId]
-    )
-  ).rows as { batch_id: string; amount: number; unit_cost: number }[];
-  for (const s of settled) {
-    if (owing <= 0) break;
-    const take = Math.min(owing, s.amount);
-    if (take <= 0) continue;
-    await c.query(
-      `insert into stock_moves (clinic_id, product_id, batch_id, kind, qty, unit_cost, by_user, reason)
-       values ($1, $2, $3, 'adjust', $4, $5, $6, 'voided after it was settled'), ($1, $2, null, 'adjust', $7, 0, $6, 'voided after it was settled')`,
-      [clinicId, productId, s.batch_id, take, s.unit_cost, by, -take]
-    );
-    owing = round2(owing - take);
-  }
-}
-
 /** A voided treatment's units go back where they came from: each batch, and the no-batch line it overdrew. */
 export async function returnStock(c: PoolClient, clinicId: string, markId: string, by: string): Promise<void> {
-  await c.query(
-    `insert into stock_moves (clinic_id, product_id, batch_id, kind, qty, unit_cost, mark_id, by_user, reason)
-     select $1, product_id, batch_id, 'return', -sum(qty), max(unit_cost), $2, $3, 'voided'
-       from stock_moves where mark_id = $2 and clinic_id = $1
-      group by product_id, batch_id
-     having sum(qty) < 0`,
-    [clinicId, markId, by]
-  );
-  const touched = (await c.query(`select distinct product_id from stock_moves where mark_id = $1 and clinic_id = $2`, [markId, clinicId])).rows;
-  for (const t of touched) await settleStranded(c, clinicId, t.product_id, by);
+  await c.query(`select stock_put_back($1, $2, null, false, $3, 'voided')`, [clinicId, markId, by]);
 }
 
 /** A mis-tap undone: as if it never happened, so its moves go with it. */
 export async function dropStock(c: PoolClient, clinicId: string, markId: string): Promise<void> {
   await c.query(`delete from stock_moves where mark_id = $1 and clinic_id = $2`, [markId, clinicId]);
+}
+
+/** An invoice just made takes the supplies of every line that bills a service and is not chart work. */
+export async function takeInvoiceSupplies(c: PoolClient, invoiceId: string, by: string): Promise<void> {
+  await c.query(`select stock_take_invoice($1, $2)`, [invoiceId, by]);
 }
 
 /** One line of a product's history. The patient is there only for somebody who may open patients. */
@@ -316,22 +266,31 @@ export type StockMove = {
   reason: string;
   by: string | null;
   patient: { id: string; name: string } | null;
+  /** What it was for: the treatment as recorded, or the service billed. */
   treatment: string | null;
 };
 
-/** Everything that happened to a product, newest first: the numbers on the Stock page, taken apart. */
+/**
+ * Everything that happened to a product, newest first: the numbers on the Stock
+ * page, taken apart. A use names its patient — through the chart entry, or the
+ * invoice that billed it — which is what answers a recall: who had lot X.
+ */
 export async function loadProductMoves(c: PoolClient, clinicId: string, productId: string, withPatients: boolean): Promise<StockMove[]> {
   const r = await c.query(
     `select m.id, m.kind, m.qty::float as qty, m.at, m.reason, b.lot, u.full_name as by_name,
-            cm.patient_id, p.full_name as patient, cm.label
+            coalesce(cm.patient_id, inv.patient_id) as patient_id, p.full_name as patient,
+            coalesce(cm.label, ii.description, s.name) as label
        from stock_moves m
        left join stock_batches b on b.id = m.batch_id
        left join users u on u.id = m.by_user
        left join chart_marks cm on cm.id = m.mark_id
-       left join patients p on p.id = cm.patient_id
+       left join invoice_items ii on ii.id = m.invoice_item_id
+       left join invoices inv on inv.id = ii.invoice_id
+       left join services s on s.id = m.service_id
+       left join patients p on p.id = coalesce(cm.patient_id, inv.patient_id)
       where m.clinic_id = $1 and m.product_id = $2
       order by m.at desc, m.id
-      limit 200`,
+      limit 300`,
     [clinicId, productId]
   );
   return r.rows.map((x) => ({
@@ -382,6 +341,46 @@ export async function loadMarkProducts(c: PoolClient, clinicId: string, patientI
     qty: Number(x.qty),
     cost: withCost ? Number(x.cost) : null,
     lots: (x.lots as string[]) ?? [],
+  }));
+}
+
+/* -------------------------------------------------------------------------- *
+ *  What each service uses (0135)
+ * -------------------------------------------------------------------------- */
+
+export type ServiceSupplies = {
+  id: string;
+  name: string;
+  nameAr: string | null;
+  /** The section of the clinic it is filed under, for grouping a long list. */
+  section: string | null;
+  sectionAr: string | null;
+  /** A treatment price from a chart's price list (dental, face) rather than one of the clinic's own services. */
+  chart: "dental" | "aesthetic" | null;
+  supplies: { productId: string; qty: number }[];
+};
+
+/** Every service in use, with what one of it uses. */
+export async function loadServiceSupplies(c: PoolClient, clinicId: string): Promise<ServiceSupplies[]> {
+  const r = await c.query(
+    `select s.id, s.name, s.name_ar, sec.name as section, sec.name_ar as section_ar,
+            case when s.chart_key is null then null when s.chart_key like 'aes\\_%' then 'aesthetic' else 'dental' end as chart,
+            coalesce((select json_agg(json_build_object('productId', ss.product_id, 'qty', ss.qty::float) order by ss.sort, ss.created_at)
+                        from service_supplies ss where ss.service_id = s.id), '[]'::json) as supplies
+       from services s
+       left join service_sections sec on sec.id = s.section_id
+      where s.clinic_id = $1 and s.active
+      order by (s.chart_key is not null), (s.section_id is null), sec.sort, sec.name, s.sort, s.name`,
+    [clinicId]
+  );
+  return r.rows.map((x) => ({
+    id: x.id,
+    name: x.name,
+    nameAr: x.name_ar ?? null,
+    section: x.section ?? null,
+    sectionAr: x.section_ar ?? null,
+    chart: x.chart ?? null,
+    supplies: (x.supplies as { productId: string; qty: number }[]).map((s) => ({ productId: s.productId, qty: Number(s.qty) })),
   }));
 }
 

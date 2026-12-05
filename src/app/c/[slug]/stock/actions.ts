@@ -1,10 +1,11 @@
 "use server";
 
 /*
-  Products and stock for the face chart (0085): the companies, the products,
-  deliveries in and corrections. Every action is `stock` on a clinic with the
-  face chart, and answers with the lists as they now stand, so the screen
-  shows what was saved without asking again.
+  The clinic's stock (0085; every clinic since 0135): the companies, the
+  products, deliveries in, what is taken out by hand, counts, and what each
+  service uses. Every action is `stock` — the module masks it for a clinic
+  without — and answers with the lists as they now stand, so the screen shows
+  what was saved without asking again.
 
   Deleting is one tap and an Undo, not a confirm box (2026-11-02, "a faster
   delete button"). What is undone is read back from the record of doing it, never
@@ -23,11 +24,14 @@ import {
   PRODUCT_UNITS,
   loadCompanies,
   loadProductMoves,
+  loadServiceSupplies,
   loadStockProducts,
+  PRODUCT_CATEGORIES,
   type Company,
+  type ServiceSupplies,
   type StockMove,
   type StockProduct,
-} from "@/lib/charts/face/stock";
+} from "@/lib/stock";
 import { isUuid } from "@/lib/uuid";
 import type { PoolClient } from "pg";
 
@@ -43,11 +47,15 @@ type Answer = {
   billKept?: boolean;
   /** The correction just made, so it can be undone. */
   moveId?: string;
+  /** What each service uses, after a change to it. */
+  services?: ServiceSupplies[];
+  /** A count: how many products it changed. */
+  changed?: number;
 };
 
 async function guard(slug: string): Promise<ClinicAccess | null> {
   const access = await requireClinic(slug);
-  if (!can(access, "stock") || !access.clinic.features.aesthetic) return null;
+  if (!can(access, "stock")) return null;
   return access;
 }
 
@@ -126,9 +134,10 @@ export async function saveCompanyAction(slug: string, data: unknown): Promise<An
 const productSchema = z.object({
   id: z.string().uuid().nullable().default(null),
   name: z.string().trim().min(1).max(80),
+  category: z.enum(PRODUCT_CATEGORIES).default("consumables"),
   companyId: z.string().uuid().nullable().default(null),
   treatments: z.array(z.string().max(64)).max(20).default([]),
-  unit: z.enum(PRODUCT_UNITS as [string, ...string[]]),
+  unit: z.enum(PRODUCT_UNITS),
   packSize: z.number().positive().max(100000),
   lowStock: z.number().min(0).max(1000000).nullable().default(null),
   lastCost: z.number().min(0).max(1000000).nullable().default(null),
@@ -142,15 +151,15 @@ export async function saveProductAction(slug: string, data: unknown): Promise<An
   if (!parsed.success) return { error: "invalid" };
   const d = parsed.data;
   return inClinic(access, async (c) => {
-    // Only the face chart's treatments, the clinic's own included.
-    const known = await clinicTreatmentKeys(c, access.clinicId);
+    // Only the face chart's treatments, the clinic's own included — and only where the clinic has the face chart.
+    const known = access.clinic.features.aesthetic ? await clinicTreatmentKeys(c, access.clinicId) : new Set<string>();
     const treatments = [...new Set(d.treatments)].filter((k) => known.has(k));
     // A foreign key does not see row security: the company is checked against this clinic by hand.
     if (d.companyId && !(await c.query(`select 1 from aesthetic_companies where id = $1 and clinic_id = $2`, [d.companyId, access.clinicId])).rowCount) {
       return { error: "invalid" };
     }
     let id = d.id;
-    const values = [d.name, d.companyId, treatments, d.unit, d.packSize, d.lowStock, d.lastCost, d.active];
+    const values = [d.name, d.companyId, treatments, d.unit, d.packSize, d.lowStock, d.lastCost, d.active, d.category];
     if (id) {
       /*
         What a product is counted in is fixed once it has moved: every batch, cost
@@ -167,7 +176,8 @@ export async function saveProductAction(slug: string, data: unknown): Promise<An
       ).rows[0];
       if (was?.moved && was.unit !== d.unit) return { error: "unit_locked" };
       const u = await c.query(
-        `update aesthetic_products set name = $3, company_id = $4, treatments = $5, unit = $6, pack_size = $7, low_stock = $8, last_cost = $9, active = $10
+        `update aesthetic_products set name = $3, company_id = $4, treatments = $5, unit = $6, pack_size = $7, low_stock = $8, last_cost = $9, active = $10,
+                category = $11
           where id = $1 and clinic_id = $2`,
         [id, access.clinicId, ...values]
       );
@@ -190,8 +200,8 @@ export async function saveProductAction(slug: string, data: unknown): Promise<An
     } else {
       id = (
         await c.query(
-          `insert into aesthetic_products (clinic_id, name, company_id, treatments, unit, pack_size, low_stock, last_cost, active, created_by, sort)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, (select coalesce(max(sort), 0) + 1 from aesthetic_products where clinic_id = $1)) returning id`,
+          `insert into aesthetic_products (clinic_id, name, company_id, treatments, unit, pack_size, low_stock, last_cost, active, category, created_by, sort)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, (select coalesce(max(sort), 0) + 1 from aesthetic_products where clinic_id = $1)) returning id`,
           [access.clinicId, ...values, access.session.user.id]
         )
       ).rows[0].id as string;
@@ -203,7 +213,7 @@ export async function saveProductAction(slug: string, data: unknown): Promise<An
       action: d.id ? "stock.product.update" : "stock.product.create",
       entity: "aesthetic_product",
       entityId: id!,
-      detail: { name: d.name, unit: d.unit, packSize: d.packSize },
+      detail: { name: d.name, unit: d.unit, packSize: d.packSize, category: d.category },
     });
     revalidatePath(`/c/${slug}/stock`);
     return lists(c, access.clinicId);
@@ -221,6 +231,11 @@ const receiveSchema = z.object({
   note: z.string().trim().max(500).default(""),
   /** False: taken on credit — owed to the company, not spent yet (0099). */
   paid: z.boolean().default(true),
+  /**
+   * Already in the clinic before it kept stock here (0135): on hand at its
+   * price, but no expense and nothing owed — that money was spent before.
+   */
+  opening: z.boolean().default(false),
   dueOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().default(null),
 });
 
@@ -265,7 +280,9 @@ export async function receiveStockAction(slug: string, data: unknown): Promise<A
     const what = `${p.name} × ${d.packs}${d.lot ? ` · ${d.lot}` : ""}`.slice(0, 500);
     let expenseId: string | null = null;
     let billId: string | null = null;
-    if (total > 0 && !d.paid) {
+    if (d.opening) {
+      // On the shelf already: counted, priced, and nothing spent today.
+    } else if (total > 0 && !d.paid) {
       billId = (
         await c.query(
           `insert into supplier_bills (clinic_id, company_id, vendor, category_id, amount, incurred_on, due_on, note, created_by)
@@ -334,7 +351,7 @@ export async function receiveStockAction(slug: string, data: unknown): Promise<A
       action: "stock.receive",
       entity: "aesthetic_product",
       entityId: p.id,
-      detail: { batch, packs: d.packs, qty, unitCost, total, expense: expenseId, bill: billId },
+      detail: { batch, packs: d.packs, qty, unitCost, total, expense: expenseId, bill: billId, opening: d.opening },
     });
     revalidatePath(`/c/${slug}/stock`);
     return lists(c, access.clinicId);
@@ -447,6 +464,8 @@ export async function deleteProductAction(slug: string, id: string): Promise<Ans
       )
     ).rows[0].used as boolean;
     await setProductPrices(c, access.clinicId, id, false);
+    // What services used it, so Undo puts it back on them: deleting takes those lines with it.
+    const supplies = used ? [] : (await c.query(`select service_id, qty::float as qty, sort from service_supplies where product_id = $1`, [id])).rows;
     if (used) await c.query(`update aesthetic_products set active = false where id = $1`, [id]);
     else await c.query(`delete from aesthetic_products where id = $1`, [id]);
     await audit(c, {
@@ -456,7 +475,7 @@ export async function deleteProductAction(slug: string, id: string): Promise<Ans
       action: used ? "stock.product.archive" : "stock.product.delete",
       entity: "aesthetic_product",
       entityId: id,
-      detail: used ? { name: p.name } : { name: p.name, row: p },
+      detail: used ? { name: p.name } : { name: p.name, row: p, supplies },
     });
     revalidatePath(`/c/${slug}/stock`);
     return { ...(await lists(c, access.clinicId)), outcome: used ? "archived" : "deleted" };
@@ -471,17 +490,27 @@ export async function restoreProductAction(slug: string, id: string): Promise<An
   return inClinic(access, async (c) => {
     const u = await c.query(`update aesthetic_products set active = true where id = $1 and clinic_id = $2`, [id, access.clinicId]);
     if (!u.rowCount) {
-      const row = (await lastDelete(c, access, "stock.product.delete", id))?.row as Record<string, unknown> | undefined;
+      const gone = await lastDelete(c, access, "stock.product.delete", id);
+      const row = gone?.row as Record<string, unknown> | undefined;
       if (!row) return { error: "too_late" };
       // The company may have gone since: the product comes back without one rather than not at all.
       const company = row.company_id
         ? (await c.query(`select id from aesthetic_companies where id = $1 and clinic_id = $2`, [row.company_id, access.clinicId])).rows[0]?.id ?? null
         : null;
       await c.query(
-        `insert into aesthetic_products (id, clinic_id, company_id, name, treatments, unit, pack_size, low_stock, last_cost, active, sort, created_by)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, true, $10, $11)`,
-        [id, access.clinicId, company, row.name, row.treatments, row.unit, row.pack_size, row.low_stock, row.last_cost, row.sort, row.created_by]
+        `insert into aesthetic_products (id, clinic_id, company_id, name, treatments, unit, pack_size, low_stock, last_cost, active, sort, created_by, category)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, true, $10, $11, coalesce($12, 'consumables'))`,
+        [id, access.clinicId, company, row.name, row.treatments, row.unit, row.pack_size, row.low_stock, row.last_cost, row.sort, row.created_by, row.category ?? null]
       );
+      // Back on the services that used it, where those services still are.
+      for (const sp of (gone?.supplies as { service_id: string; qty: number; sort: number }[] | undefined) ?? []) {
+        await c.query(
+          `insert into service_supplies (clinic_id, service_id, product_id, qty, sort)
+           select $1, s.id, $3, $4, $5 from services s where s.id = $2 and s.clinic_id = $1
+           on conflict (service_id, product_id) do nothing`,
+          [access.clinicId, sp.service_id, id, sp.qty, sp.sort]
+        );
+      }
     }
     await setProductPrices(c, access.clinicId, id, true);
     await audit(c, {
@@ -701,4 +730,216 @@ export async function productHistoryAction(slug: string, id: string): Promise<{ 
   if (!access) return { error: "forbidden" };
   if (!isUuid(id)) return { error: "not_found" };
   return inClinic(access, async (c) => ({ moves: await loadProductMoves(c, access.clinicId, id, can(access, "patients")) }));
+}
+
+const takeOutSchema = z.object({
+  productId: z.string().uuid(),
+  qty: z.number().positive().max(1000000),
+  /** Used in the clinic, wasted or broken, or found expired. */
+  reason: z.enum(["used", "waste", "expired"]),
+  note: z.string().trim().max(200).default(""),
+});
+
+/**
+ * Taken off the shelf by hand: gloves for the week, a box that broke, a vial
+ * past its date. From the batch that expires first, like any use — or, for
+ * something found expired, from the expired batches first. More than is on hand
+ * waits on the no-batch line for the next delivery, as a use always does.
+ */
+export async function takeOutAction(slug: string, data: unknown): Promise<Answer> {
+  const access = await guard(slug);
+  if (!access) return { error: "forbidden" };
+  const parsed = takeOutSchema.safeParse(data);
+  if (!parsed.success) return { error: "invalid" };
+  const d = parsed.data;
+  return inClinic(access, async (c) => {
+    const p = (await c.query(`select id, name from aesthetic_products where id = $1 and clinic_id = $2 and active`, [d.productId, access.clinicId])).rows[0];
+    if (!p) return { error: "not_found" };
+    const reason = `${d.reason}${d.note ? `: ${d.note}` : ""}`;
+    if (d.reason === "expired") {
+      // Out of what is past its date first: that is what was thrown away.
+      await c.query(`select 1 from aesthetic_products where id = $1 for update`, [p.id]);
+      const expired = (
+        await c.query(
+          `select b.id, b.unit_cost::float as unit_cost, coalesce((select sum(m.qty) from stock_moves m where m.batch_id = b.id), 0)::float as on_hand
+             from stock_batches b where b.product_id = $1 and b.expires_on < stock_today($2) order by b.expires_on`,
+          [p.id, access.clinicId]
+        )
+      ).rows as { id: string; unit_cost: number; on_hand: number }[];
+      let left = d.qty;
+      for (const b of expired) {
+        if (left <= 0) break;
+        if (b.on_hand <= 0) continue;
+        const take = Math.min(left, b.on_hand);
+        await c.query(
+          `insert into stock_moves (clinic_id, product_id, batch_id, kind, qty, unit_cost, by_user, reason) values ($1, $2, $3, 'adjust', $4, $5, $6, $7)`,
+          [access.clinicId, p.id, b.id, -take, b.unit_cost, access.session.user.id, reason]
+        );
+        left = Math.round((left - take) * 100) / 100;
+      }
+      if (left > 0) await c.query(`select stock_take($1, $2, $3, null, null, null, $4, $5)`, [access.clinicId, p.id, left, access.session.user.id, reason]);
+    } else {
+      await c.query(`select stock_take($1, $2, $3, null, null, null, $4, $5)`, [access.clinicId, p.id, d.qty, access.session.user.id, reason]);
+    }
+    await audit(c, {
+      clinicId: access.clinicId,
+      userId: access.session.user.id,
+      impersonatedBy: access.session.impersonatedBy,
+      action: "stock.take_out",
+      entity: "aesthetic_product",
+      entityId: p.id,
+      detail: { qty: d.qty, reason: d.reason },
+    });
+    revalidatePath(`/c/${slug}/stock`);
+    return lists(c, access.clinicId);
+  });
+}
+
+const countSchema = z.object({
+  counts: z
+    .array(z.object({ productId: z.string().uuid(), counted: z.number().min(0).max(1000000) }))
+    .min(1)
+    .max(500),
+});
+
+/**
+ * A count of the shelf: what is really there, product by product. Each
+ * difference is a correction (stock_count, 0135); a product never received here
+ * comes in as what the clinic already had, with no expense.
+ */
+export async function countStockAction(slug: string, data: unknown): Promise<Answer> {
+  const access = await guard(slug);
+  if (!access) return { error: "forbidden" };
+  const parsed = countSchema.safeParse(data);
+  if (!parsed.success) return { error: "invalid" };
+  const counts = [...new Map(parsed.data.counts.map((x) => [x.productId, x.counted])).entries()].sort(([a], [b]) => a.localeCompare(b));
+  return inClinic(access, async (c) => {
+    let changed = 0;
+    const diffs: { product: string; delta: number }[] = [];
+    for (const [productId, counted] of counts) {
+      const delta = (await c.query(`select stock_count($1, $2, $3, $4) as delta`, [access.clinicId, productId, counted, access.session.user.id])).rows[0].delta;
+      if (delta == null) return { error: "not_found" };
+      if (Number(delta) !== 0) {
+        changed++;
+        diffs.push({ product: productId, delta: Number(delta) });
+      }
+    }
+    if (changed) {
+      await audit(c, {
+        clinicId: access.clinicId,
+        userId: access.session.user.id,
+        impersonatedBy: access.session.impersonatedBy,
+        action: "stock.count",
+        entity: "aesthetic_product",
+        entityId: diffs[0].product,
+        detail: { changed, diffs: diffs.slice(0, 100) },
+      });
+    }
+    revalidatePath(`/c/${slug}/stock`);
+    return { ...(await lists(c, access.clinicId)), changed };
+  });
+}
+
+const suppliesSchema = z.object({
+  serviceId: z.string().uuid(),
+  supplies: z
+    .array(z.object({ productId: z.string().uuid(), qty: z.number().positive().max(10000) }))
+    .max(40),
+});
+
+/**
+ * What one of a service uses: a composite filling, a capsule of composite and a
+ * carpule. From then on the work takes them itself — chart work when it is done,
+ * a service billed on its own when it is billed. Work already recorded keeps what
+ * it took: a change here is for what comes next.
+ */
+export async function saveSuppliesAction(slug: string, data: unknown): Promise<Answer> {
+  const access = await guard(slug);
+  if (!access) return { error: "forbidden" };
+  const parsed = suppliesSchema.safeParse(data);
+  if (!parsed.success) return { error: "invalid" };
+  const d = parsed.data;
+  const rows = [...new Map(d.supplies.map((x) => [x.productId, Math.round(x.qty * 100) / 100])).entries()];
+  return inClinic(access, async (c) => {
+    // Foreign keys do not see row security: the service and every product are checked against this clinic by hand.
+    if (!(await c.query(`select 1 from services where id = $1 and clinic_id = $2`, [d.serviceId, access.clinicId])).rowCount) return { error: "not_found" };
+    if (rows.length) {
+      const own = (
+        await c.query(`select count(*)::int as n from aesthetic_products where clinic_id = $1 and id = any($2::uuid[])`, [access.clinicId, rows.map(([id]) => id)])
+      ).rows[0].n;
+      if (own !== rows.length) return { error: "invalid" };
+    }
+    await c.query(`delete from service_supplies where service_id = $1 and clinic_id = $2`, [d.serviceId, access.clinicId]);
+    for (const [i, [productId, qty]] of rows.entries()) {
+      await c.query(`insert into service_supplies (clinic_id, service_id, product_id, qty, sort) values ($1, $2, $3, $4, $5)`, [
+        access.clinicId,
+        d.serviceId,
+        productId,
+        qty,
+        i,
+      ]);
+    }
+    await audit(c, {
+      clinicId: access.clinicId,
+      userId: access.session.user.id,
+      impersonatedBy: access.session.impersonatedBy,
+      action: "stock.supplies",
+      entity: "service",
+      entityId: d.serviceId,
+      detail: { supplies: rows.map(([productId, qty]) => ({ productId, qty })) },
+    });
+    revalidatePath(`/c/${slug}/stock`);
+    return { ...(await lists(c, access.clinicId)), services: await loadServiceSupplies(c, access.clinicId) };
+  });
+}
+
+/** A starter shelf: the usual products for the clinic's kind of work, added in one go, nothing on hand yet. */
+const starterSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(80),
+        category: z.enum(PRODUCT_CATEGORIES),
+        unit: z.enum(PRODUCT_UNITS),
+        packSize: z.number().positive().max(100000),
+        lowStock: z.number().min(0).max(1000000).nullable().default(null),
+      })
+    )
+    .min(1)
+    .max(60),
+});
+
+export async function addStarterAction(slug: string, data: unknown): Promise<Answer> {
+  const access = await guard(slug);
+  if (!access) return { error: "forbidden" };
+  const parsed = starterSchema.safeParse(data);
+  if (!parsed.success) return { error: "invalid" };
+  return inClinic(access, async (c) => {
+    // Not twice: a name the clinic already keeps is left as it is.
+    const have = new Set(
+      (await c.query(`select lower(btrim(name)) as n from aesthetic_products where clinic_id = $1`, [access.clinicId])).rows.map((r) => r.n as string)
+    );
+    let added = 0;
+    for (const it of parsed.data.items) {
+      if (have.has(it.name.trim().toLowerCase())) continue;
+      have.add(it.name.trim().toLowerCase());
+      await c.query(
+        `insert into aesthetic_products (clinic_id, name, category, unit, pack_size, low_stock, created_by, sort)
+         values ($1, $2, $3, $4, $5, $6, $7, (select coalesce(max(sort), 0) + 1 from aesthetic_products where clinic_id = $1))`,
+        [access.clinicId, it.name.trim(), it.category, it.unit, it.packSize, it.lowStock, access.session.user.id]
+      );
+      added++;
+    }
+    await audit(c, {
+      clinicId: access.clinicId,
+      userId: access.session.user.id,
+      impersonatedBy: access.session.impersonatedBy,
+      action: "stock.starter",
+      entity: "clinic",
+      entityId: access.clinicId,
+      detail: { added },
+    });
+    revalidatePath(`/c/${slug}/stock`);
+    return { ...(await lists(c, access.clinicId)), changed: added };
+  });
 }

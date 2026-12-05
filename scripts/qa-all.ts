@@ -59,6 +59,7 @@ const SUITES = [
   ["hours: a doctor keeps their own", "scripts/qa-my-hours.ts"],
   ["stock: what can be deleted, and what cannot", "scripts/qa-stock-delete.ts"],
   ["stock: who is told, and where it shows", "scripts/qa-stock-alerts.ts"],
+  ["stock: every kind of clinic, and the work takes its supplies", "scripts/qa-stock-everywhere.ts"],
   ["team chat: private, live, everybody on the staff", "scripts/qa-team-chat.ts"],
   ["team chat: replies, reactions, mentions, typing, seen, the pop-up", "scripts/qa-team-chat-more.ts"],
   ["face chart: the clinic's own treatments and their kinds", "scripts/qa-face-custom.ts"],

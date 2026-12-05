@@ -79,7 +79,7 @@ async function main() {
     [clinic.id, user.id]
   );
   const [patient] = await q(`insert into patients (clinic_id, full_name, phone_e164, source) values ($1, 'Rana Stock', '+962790004242', 'staff') returning id`, [clinic.id]);
-  // A dental clinic, for the gate.
+  // A dental clinic: stock is for every clinic now (0135), the face links are not.
   const dslug = `qastockdent${tag}`;
   const [dclinic] = await q(`insert into clinics (name, slug, specialty, features) values ('QA Stock Dent', $1, 'dental', '{"dental": true}') returning id`, [dslug]);
   await q(`insert into whatsapp_sessions (clinic_id) values ($1)`, [dclinic.id]);
@@ -95,8 +95,12 @@ async function main() {
     console.log("The gate");
     const dp = await signIn(browser, demail);
     await dp.goto(`${BASE}/c/${dslug}/stock`, { timeout: 180000 });
-    check(await until(async () => !dp.url().includes("/stock"), 30000), "a dental clinic has no Stock page");
-    check((await dp.locator("nav a", { hasText: "Stock" }).count()) === 0, "nor a Stock entry in its nav");
+    await dp.waitForSelector("[data-stock]", { timeout: 120000 });
+    check(dp.url().includes("/stock"), "a dental clinic has a Stock page too");
+    check((await dp.locator("nav a", { hasText: "Stock" }).count()) > 0, "and a Stock entry in its nav");
+    await dp.locator("[data-stock-new-product]").click();
+    check((await dp.locator("[data-product-treatments]").count()) === 0, "but no face treatments to link a product to");
+    await dp.keyboard.press("Escape");
     await dp.context().close();
 
     const page = await signIn(browser, email);
@@ -107,7 +111,8 @@ async function main() {
     await page.goto(`${BASE}/c/${slug}/stock`, { timeout: 180000 });
     await page.waitForSelector("[data-stock]", { timeout: 120000 });
     check((await page.locator("nav a", { hasText: "Stock" }).count()) > 0, "an aesthetic clinic has Stock in its nav");
-    await page.getByRole("button", { name: "Companies" }).click();
+    await page.locator("[data-stock-more]").click();
+    await page.getByRole("menuitem", { name: "Companies" }).click();
     await page.locator("[data-company-name]").fill("Allergan");
     await page.locator("[data-company-add]").click();
     check(await until(async () => (await q(`select 1 from aesthetic_companies where clinic_id = $1 and name = 'Allergan'`, [clinic.id])).length === 1), "a company is added: Allergan");

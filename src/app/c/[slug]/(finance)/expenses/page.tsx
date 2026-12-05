@@ -93,7 +93,7 @@ export default async function ExpensesPage({
       byCategory={JSON.parse(JSON.stringify(data.byCategory))}
       categories={JSON.parse(JSON.stringify(data.categories))}
       schedules={JSON.parse(JSON.stringify(data.schedules))}
-      stockHref={access.clinic.features.aesthetic && can(access, "stock") ? `/c/${slug}/stock` : null}
+      stockHref={can(access, "stock") ? `/c/${slug}/stock` : null}
       suppliers={data.suppliers}
       initialView={(["pay", "monthly"] as const).find((v) => v === sp.view) ?? ("spent" as ExpensesView)}
       labsOwed={

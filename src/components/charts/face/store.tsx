@@ -18,7 +18,7 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState } fro
 import { useRealtimeRefresh, type RealtimeEvent } from "@/lib/use-realtime";
 import type { FaceChartData, FaceMark, FacePrice } from "@/lib/charts/face/db";
 import { mergeCatalog, type FaceTreatment, type FaceVariant, type TreatmentLook } from "@/lib/charts/face/catalog";
-import type { MarkProduct, StockProduct } from "@/lib/charts/face/stock";
+import type { MarkProduct, StockProduct } from "@/lib/stock";
 import type { PackagePlan, PatientPackage } from "@/lib/charts/face/packages";
 import type { MarkEvent } from "@/lib/charts/dental/state";
 import type { Billed } from "@/lib/charts/dental/billing-server";

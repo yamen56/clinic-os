@@ -28,6 +28,7 @@ import { renderUrlToPdf } from "@/lib/pdf";
 import { loadBilled } from "@/lib/charts/dental/billing-server";
 import { saveFile } from "@/lib/storage";
 import { invoicePrintUrl } from "@/lib/invoice-link";
+import { takeInvoiceSupplies } from "@/lib/stock";
 import { z } from "zod";
 
 const createSchema = z.object({
@@ -247,6 +248,12 @@ export async function createInvoiceAction(
         );
       }
     }
+    /*
+      What the billed services used comes off the shelf (0135): each line that
+      bills a service with supplies and is not chart work — chart work took its
+      own when it was done. Cancelling or deleting the invoice puts them back.
+    */
+    await takeInvoiceSupplies(c, invoiceId, access.session.user.id);
     await audit(c, {
       clinicId: access.clinicId,
       userId: access.session.user.id,

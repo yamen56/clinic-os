@@ -15,7 +15,7 @@ import { chartColorsFor } from "@/lib/brand-chart";
 import { clinicLogoUrl } from "@/lib/clinic-logo";
 import { cookies } from "next/headers";
 import { SIDEBAR_COOKIE, parseSidebarPref } from "@/lib/theme";
-import { needsRestockSql } from "@/lib/charts/face/stock";
+import { needsRestockSql } from "@/lib/stock";
 import type { Metadata } from "next";
 import { withSystem } from "@/lib/db";
 import { whiteLabelSql } from "@/lib/white-label";
@@ -113,7 +113,7 @@ export default async function ClinicLayout({
          exists(select 1 from dental_labs where clinic_id = $1 and active) as has_labs,
          (select count(*)::int from lab_cases
            where clinic_id = $1 and status = 'sent' and due_on < (now() at time zone (select timezone from clinics where id = $1))::date) as labs_late,
-         -- The Stock entry's badge: face chart products in use that are running low or out.
+         -- The Stock entry's badge: products in use that are running low or out.
          (select count(*)::int from aesthetic_products p
            where p.clinic_id = $1 and ${needsRestockSql("p", "$1")}) as stock_low,
          coalesce((
@@ -248,7 +248,7 @@ export default async function ClinicLayout({
           : { connected: false, waiting: 0 }
       }
       labs={{ kept: !!chrome.has_labs && clinic.features.dental, late: chrome.labs_late }}
-      stock={{ kept: !!clinic.features.aesthetic, low: chrome.stock_low }}
+      stock={{ kept: !!clinic.features.stock, low: chrome.stock_low }}
       fullControl={hasFullControl(access)}
       announcements={chrome.announcements.filter((a) => !dismissed.includes(a.id))}
     >

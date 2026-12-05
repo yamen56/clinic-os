@@ -1977,14 +1977,34 @@ still to pay the companies, a delivery not paid for, and each company's balance;
 delivery on credit takes its bill with it unless something was paid toward it (Undo restores
 both). Access: `expenses` to add, edit and pay bills; `stock` to receive on credit.
 
-### Products and stock (`/c/{slug}/stock`)
+### Stock (`/c/{slug}/stock`)
 
-What the face chart uses, for aesthetic clinics only (the `aesthetic` module, the `stock`
-capability). Tables from 0085: companies → products → batches (a delivery) → moves. On hand is
-never stored: it is the sum of the moves.
+The shelf of every clinic, whatever its work (0135; the `stock` module, on in every plan, and
+the `stock` capability). Tables keep their 0085 names: companies → products
+(`aesthetic_products`) → batches (a delivery) → moves. On hand is never stored: it is the sum of
+the moves. Three tabs, mirrored in `?view=`: **Shelf**, **To order**, **What services use**.
+
+- **Starting**: an empty shelf offers the usual products for the clinic's specialties
+  (`lib/stock-starters.ts`, all 15), each with its kind, unit, pack and low line. A product has a
+  kind (consumables, medicines, materials, injectables, retail, other) and one of 22 units.
+- **What services use** (`service_supplies`): set once per service — a composite filling takes
+  half a syringe and a carpule. Then the work takes it by itself, in the database:
+  chart work (dental, face or general) when it becomes done, handed back when voided or put back
+  to planned, gone with it when undone; a service billed on its own (no chart work behind the
+  line) when the invoice is made (`stock_take_invoice`, called by `createInvoiceAction`), handed
+  back when the invoice is cancelled or deleted. A credit note takes nothing. **Supplies never
+  touch a doctor's share**; only the face chart's own product picks do (0081).
+- **Count the shelf** (`stock_count`): what is really there; short is taken from the batch that
+  expires first, over is added to the latest delivery or, never received, becomes an opening
+  delivery with no expense. **Take out** records what was used, wasted or expired outside a visit.
+- **To order**: everything at or below its low line, by company, with packs suggested from the
+  last 30 days' use (`suggestPacks`), the order written out for the company's WhatsApp or to
+  copy, and **It came** opening the delivery with those packs.
 
 - **Receiving** makes a batch and a Supplies expense in one step, dated the day it came — or,
-  taken on credit, a bill to the company under To pay (0099), which reaches Expenses when paid.
+  taken on credit, a bill to the company under To pay (0099), which reaches Expenses when paid —
+  or, **already on the shelf** from before the clinic kept stock here, no expense at all.
+  A company's "bought" counts only deliveries paid or owed.
 - **Using**: a treatment takes the batch that expires first; expired batches come last, and the
   chart warns when they are all that is left. Used with none on hand still records, and the
   next delivery settles it; voiding afterwards gives the units back to that delivery.
@@ -1993,7 +2013,8 @@ never stored: it is the sum of the moves.
   drew from cannot be deleted; a delivery's expense goes with it unless somebody changed it.
 - **Connected**: each product has a history (patients named only with `patients`); the chart
   names the lot a patient received; renaming or archiving a product carries to its price;
-  companies show what was bought from them; Stock and Face prices link to each other.
+  companies show what was bought from them; Stock links to Face prices (under More) where the
+  clinic has the face chart, and they link back.
 - **Running low** has one rule (`needsRestockSql`), shared by the nav badge, the page, the
   dashboard card and the worker. `worker/stock-alerts.ts` tells the owner and the desk who keep
   Stock, once per occurrence (claimed in `jobs` by `dedupe_key`), between 09:00 and 21:00.
@@ -2150,8 +2171,8 @@ one company (`hasInsurers` on the finance viewer). Scoped like the invoice list.
 Dashboard · Patients · Calendar · Finance · Documents · [Devices · Lab work · Stock] ·
 Conversations · Campaigns · Automations · AI agent · Settings. Finance is one entry for Invoices,
 Payments, Earnings, Expenses and Claims (tabs inside it, pointing at the first this member may
-open); the waitlist is a tab of the Calendar. Devices, Lab work and Stock appear only once the
-clinic has a machine, a lab or the face chart's products. The order is the clinic's working day,
+open); the waitlist is a tab of the Calendar. Devices and Lab work appear only once the
+clinic has a machine or a lab; Stock is there for every clinic unless the module is off. The order is the clinic's working day,
 not the order the features were built — it decides what a receptionist reaches with one thumb.
 Each item is filtered by the member's capabilities.
 

@@ -2,8 +2,8 @@
  * Stock reaches the people who order it, and the rest of the app (2026-11-07,
  * "make everything more connected").
  *
- * - The worker's licence list agrees with the app's, so a dental clinic is not
- *   told about face chart stock.
+ * - The worker's licence list agrees with the app's. Stock is for every clinic
+ *   (0135): a dental clinic is told too, one with Stock switched off is not.
  * - Running low, run out, expiring and expired reach the owner and the desk who
  *   keep Stock, once each: a second pass says nothing, a new delivery that runs
  *   low again is news again.
@@ -81,6 +81,7 @@ async function main() {
   const slug = `qaalerts${tag}`;
   const clinic = await clinicOf(slug, '{"aesthetic": true}');
   const dental = await clinicOf(`qaalertsdent${tag}`, '{"dental": true}');
+  const stockOff = await clinicOf(`qaalertsoff${tag}`, '{"dental": true, "stock": false}');
 
   const member = async (clinicId: string, who: string, role: string, permissions: string, isOwner = false) => {
     const email = `${who}-${tag}@test.local`;
@@ -93,6 +94,7 @@ async function main() {
   const deskNoStock = await member(clinic, "desknostock", "receptionist", JSON.stringify({ level: "custom", caps: { dashboard: true, calendar: true } }));
   const doctor = await member(clinic, "doctor", "doctor", JSON.stringify({ level: "custom", caps: { dashboard: true, patients: true, "patients.charts": true, stock: true } }));
   const dentalOwner = await member(dental, "dentalowner", "doctor", '{"level":"full"}', true);
+  const offOwner = await member(stockOff, "offowner", "doctor", '{"level":"full"}', true);
 
   const product = async (clinicId: string, name: string, low: number | null) =>
     (
@@ -119,6 +121,8 @@ async function main() {
   await deliver(clinic, filler, 10, "SOON-9", soon);
   const dentalProduct = await product(dental, "Dental Botox", 50);
   await deliver(dental, dentalProduct, 10, "D-1", null);
+  const offProduct = await product(stockOff, "Composite A2", 50);
+  await deliver(stockOff, offProduct, 10, "O-1", null);
 
   console.log("Who is told");
   await stockAlerts({ force: true });
@@ -134,7 +138,8 @@ async function main() {
   check((await alerts(desk.userId)).length === 1, "the desk that keeps Stock is told");
   check((await alerts(deskNoStock.userId)).length === 0, "the desk that does not keep Stock is not");
   check((await alerts(doctor.userId)).length === 0, "a doctor is not paged about ordering");
-  check((await alerts(dentalOwner.userId)).length === 0, "a dental clinic is not told about face chart stock");
+  check((await alerts(dentalOwner.userId)).length === 1, "a dental clinic is told about its stock too");
+  check((await alerts(offOwner.userId)).length === 0, "a clinic with Stock switched off is not");
 
   console.log("Once, until it happens again");
   await stockAlerts({ force: true });
@@ -164,7 +169,9 @@ async function main() {
     const lidocaine = await product(clinic, "Lidocaine cream", null);
     await page.goto(`${BASE}/c/${slug}/stock`, { timeout: 180000 });
     await page.waitForSelector("[data-stock]");
-    check((await page.locator("[data-stock-prices]").count()) === 1, "Stock links to its prices");
+    await page.locator("[data-stock-more]").click();
+    check((await page.getByRole("menuitem", { name: "Face prices" }).count()) === 1, "Stock links to its prices, under More");
+    await page.keyboard.press("Escape");
     await page.locator(`[data-stock-product='${lidocaine}']`).getByRole("button", { name: "Receive stock" }).click();
     await page.locator("[data-receive-packs]").fill("1");
     await page.locator("[data-receive-price]").fill("35");
@@ -204,9 +211,13 @@ async function main() {
 
     const [co] = await q(`insert into aesthetic_companies (clinic_id, name) values ($1, 'Allergan QA') returning id`, [clinic]);
     await q(`update aesthetic_products set company_id = $2 where id = $1`, [filler, co.id]);
+    // Bought, not stock the clinic already had (0135): its delivery was paid for.
+    const [paid] = await q(`insert into expenses (clinic_id, amount, vendor, spent_on) values ($1, 10, 'Allergan QA', current_date) returning id`, [clinic]);
+    await q(`update stock_batches set expense_id = $2 where product_id = $1 and lot = 'SOON-9'`, [filler, paid.id]);
     await page.reload();
     await page.waitForSelector("[data-stock]");
-    await page.getByRole("button", { name: "Companies" }).click();
+    await page.locator("[data-stock-more]").click();
+    await page.getByRole("menuitem", { name: "Companies" }).click();
     const summary = await page.locator(`[data-company='${co.id}'] [data-company-summary]`).innerText();
     check(summary.includes("1 products") && summary.includes("10"), "a company shows what has been bought from it", summary);
     await page.keyboard.press("Escape");
@@ -230,7 +241,7 @@ async function main() {
     check(errors.length === 0, "no page errors", errors.join(" | "));
   } finally {
     await browser.close();
-    for (const id of [clinic, dental]) await q(`delete from clinics where id = $1`, [id]).catch((e) => console.log("cleanup:", e.message));
+    for (const id of [clinic, dental, stockOff]) await q(`delete from clinics where id = $1`, [id]).catch((e) => console.log("cleanup:", e.message));
     await q(`delete from users where email like $1`, [`%-${tag}@test.local`]).catch(() => {});
     await db.end();
   }

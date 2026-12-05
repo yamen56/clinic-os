@@ -8,7 +8,7 @@ import { toEvent } from "@/lib/charts/dental/db";
 import { FACE_MARK_SELECT, loadFacePrices, toFaceMark } from "@/lib/charts/face/db";
 import { feeOf, inFaceOrder, isZone, pickFacePrice, quantityOf, zoneAt, type FaceTreatment, type MarkDetail } from "@/lib/charts/face/catalog";
 import { resolveTreatment, resolveVariant } from "@/lib/charts/face/treatments";
-import { takeStock } from "@/lib/charts/face/stock";
+import { takeStock } from "@/lib/stock";
 import { usablePackageItem } from "@/lib/charts/face/packages";
 
 /*

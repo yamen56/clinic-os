@@ -164,7 +164,8 @@ async function main() {
     const [busyCo] = await q(`insert into aesthetic_companies (clinic_id, name) values ($1, 'Busy Co') returning id`, [clinic.id]);
     await product("Busy Product", { company: busyCo.id });
     await open();
-    await page.getByRole("button", { name: "Companies" }).click();
+    await page.locator("[data-stock-more]").click();
+    await page.getByRole("menuitem", { name: "Companies" }).click();
     await page.locator(`[data-company='${emptyCo.id}'] [data-company-delete]`).click();
     check(await until(async () => (await q(`select 1 from aesthetic_companies where id = $1`, [emptyCo.id])).length === 0), "a company with no products is deleted");
     await page.locator(`[data-company='${busyCo.id}'] [data-company-delete]`).click();
@@ -325,7 +326,7 @@ async function main() {
     await open();
     const badge = await page.locator(`nav a[href$='/stock']`).first().innerText();
     check(badge.includes("2"), "the nav badge counts the two that need stock, not the one that never had any", badge.replace(/\n/g, " "));
-    check((await page.locator("[data-stock-alerts]").innerText()).includes("2 running low"), "and the page says the same");
+    check((await page.locator("[data-stock-alerts]").innerText()).includes("2 to order"), "and the page says the same");
 
     console.log("What the chart is sent");
     const c = db as unknown as PoolClient;

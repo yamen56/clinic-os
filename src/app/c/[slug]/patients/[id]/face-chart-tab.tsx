@@ -63,7 +63,7 @@ import {
   type FaceView,
 } from "@/lib/charts/face/catalog";
 import type { FaceMark } from "@/lib/charts/face/db";
-import type { StockProduct } from "@/lib/charts/face/stock";
+import type { StockProduct } from "@/lib/stock";
 import { PACKAGE_KEY, type PatientPackage } from "@/lib/charts/face/packages";
 import type { MarkEvent } from "@/lib/charts/dental/state";
 import { call, newId, useFaceStore } from "@/components/charts/face/store";

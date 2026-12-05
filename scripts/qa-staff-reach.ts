@@ -98,11 +98,12 @@ async function main() {
     P.fitGrant({ isOwner: false, full: true, caps: licensed }, want(["settings", "settings.audit"]), null, licensed) !== null,
     "so does somebody the owner put on full access"
   );
-  // Products and stock belong to the face chart, which this clinic does not have.
-  check(licensed.stock === false, "fixture: the face chart is off, so stock grants nothing here");
-  const carried = P.fitGrant(manager, want(["calendar"]), P.capabilitiesFor(["calendar", "stock"]), licensed);
+  // A clinic with Stock switched off (every clinic has it unless the agency turns it off, 0135).
+  const noStock = maskByFeatures(all, resolveFeatures({ stock: false }));
+  check(noStock.stock === false, "fixture: Stock is off, so stock grants nothing here");
+  const carried = P.fitGrant(manager, want(["calendar"]), P.capabilitiesFor(["calendar", "stock"]), noStock);
   check(carried?.caps.stock === true, "a switch for a module the clinic lacks is carried through, not judged");
-  const fresh = P.fitGrant(manager, want(["calendar", "stock"]), null, licensed);
+  const fresh = P.fitGrant(manager, want(["calendar", "stock"]), null, noStock);
   check(fresh !== null && fresh.caps.stock === false, "…and not handed to somebody new by a manager");
   check(
     !P.withinReach(manager, { full: true, caps: all }, licensed),
@@ -151,7 +152,7 @@ async function main() {
   await db.connect();
   const hash = bcrypt.hashSync(PASSWORD, 10);
   const clinic = (
-    await db.query(`insert into clinics (name, slug) values ('QA Reach', $1) returning id`, [SLUG])
+    await db.query(`insert into clinics (name, slug, features) values ('QA Reach', $1, '{"stock": false}') returning id`, [SLUG])
   ).rows[0].id as string;
   await db.query(`insert into whatsapp_sessions (clinic_id) values ($1)`, [clinic]);
   const member = async (who: string, name: string, role: string, permissions: object, owner = false) => {
@@ -205,7 +206,7 @@ async function main() {
     check(await security.isDisabled(), "Security is shown but cannot be switched on");
     check((await dialog.innerText()).includes("Only the clinic admin can give this"), "…and says who can");
     check((await security.getAttribute("aria-checked")) === "false", "switching Settings on did not tick Security with it");
-    check((await dialog.getByRole("switch", { name: "Products and stock", exact: true }).count()) === 0, "no Products and stock switch in a clinic without the face chart");
+    check((await dialog.getByRole("switch", { name: "Stock", exact: true }).count()) === 0, "no Stock switch in a clinic with Stock switched off");
     check((await dialog.getByRole("switch", { name: "See their own earnings", exact: true }).count()) === 0, "no Earnings switch for a receptionist");
     await dialog.getByRole("switch", { name: "Documents", exact: true }).click();
     await dialog.getByRole("button", { name: "Save", exact: true }).click();

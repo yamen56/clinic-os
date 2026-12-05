@@ -42,6 +42,7 @@ export const PLAN_MODULES: readonly Feature[] = [
   "patients",
   "documents",
   "invoices",
+  "stock",
   "automations",
   "esign_remote",
   "automations_advanced",
@@ -54,7 +55,8 @@ export const PLAN_MODULES: readonly Feature[] = [
 ];
 
 // No consent forms on the Doctor plan, not even signed in the clinic (Yamen, 2026-11-28).
-const DOCTOR: Feature[] = ["conversations", "calendar", "patients", "invoices", "automations"];
+// Stock in every plan (2026-12-05): every clinic keeps a shelf.
+const DOCTOR: Feature[] = ["conversations", "calendar", "patients", "invoices", "stock", "automations"];
 const CLINIC_PLUS: Feature[] = [...DOCTOR, "documents", "esign_remote", "automations_advanced", "campaigns", "booking", "devices", "branches"];
 const CLINIC_PRO: Feature[] = [...CLINIC_PLUS, "ai", "branding"];
 

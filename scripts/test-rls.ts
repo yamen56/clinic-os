@@ -459,6 +459,8 @@ async function buildFixture(su: Client, tag: string, seq: number): Promise<Fixtu
     await q(`insert into stock_batches (clinic_id, product_id, received_on, qty, unit_cost) values ($1, $2, current_date, 100, 1.1) returning id`, [clinic, product])
   ).id;
   await q(`insert into stock_moves (clinic_id, product_id, batch_id, kind, qty, unit_cost) values ($1, $2, $3, 'receive', 100, 1.1) returning id`, [clinic, product, batch]);
+  // Stock for every clinic (migration 0135): what one of a service uses.
+  await q(`insert into service_supplies (clinic_id, service_id, product_id, qty) values ($1, $2, $3, 2) returning id`, [clinic, service, product]);
   const faceMark = (
     await q(
       `insert into chart_marks (clinic_id, patient_id, chart, site, treatment_key, label, label_ar, look, kind, status, recorded_by, areas, quantity)

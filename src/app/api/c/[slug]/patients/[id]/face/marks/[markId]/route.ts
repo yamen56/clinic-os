@@ -9,7 +9,7 @@ import { loadBilled } from "@/lib/charts/dental/billing-server";
 import { FACE_MARK_SELECT, loadFacePrices, toFaceMark } from "@/lib/charts/face/db";
 import { feeOf, pickFacePrice } from "@/lib/charts/face/catalog";
 import { resolveTreatment } from "@/lib/charts/face/treatments";
-import { dropStock, returnStock } from "@/lib/charts/face/stock";
+import { dropStock, returnStock } from "@/lib/stock";
 import { PACKAGE_KEY } from "@/lib/charts/face/packages";
 import { redateMarks } from "@/lib/charts/redate";
 

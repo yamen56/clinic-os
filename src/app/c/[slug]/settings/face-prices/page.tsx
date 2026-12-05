@@ -4,7 +4,7 @@ import { can } from "@/lib/auth";
 import { loadClinicTreatments } from "@/lib/charts/face/treatments";
 import { inClinic } from "@/lib/clinic-api";
 import { loadFacePrices } from "@/lib/charts/face/db";
-import { loadStockProducts } from "@/lib/charts/face/stock";
+import { loadStockProducts } from "@/lib/stock";
 import { FacePrices } from "./face-prices";
 
 /*
