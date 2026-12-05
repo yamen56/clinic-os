@@ -37,6 +37,7 @@ import {
   Cable,
   FlaskConical,
   Boxes,
+  BriefcaseBusiness,
   Wallet,
   ChartColumn,
   Settings,
@@ -70,6 +71,8 @@ type NavKey =
   | "aiAgent"
   /* The clinic's figures, a tab per area (lib/reports). */
   | "reports"
+  /* The rota and, later, attendance, leave and payroll (HR module, 2026-12-05). */
+  | "hr"
   | "settings";
 
 const icons: Record<NavKey, React.ComponentType<{ className?: string; strokeWidth?: number }>> = {
@@ -86,6 +89,7 @@ const icons: Record<NavKey, React.ComponentType<{ className?: string; strokeWidt
   automations: Workflow,
   aiAgent: Sparkles,
   reports: ChartColumn,
+  hr: BriefcaseBusiness,
   settings: Settings,
 };
 
@@ -281,6 +285,12 @@ export function Shell({
       place; on a phone it is in More.
     */
     { key: "reports", href: reportsTabs.length ? reportHref(clinic.slug, reportsTabs[0]) : `${base}/reports`, show: reportsTabs.length > 0 },
+    /*
+      HR: everybody's own rota, and the team's for whoever runs it. `caps.hr` is
+      already false where the clinic does not have the module (maskByFeatures).
+      After the daily screens, so on a phone it lives in More.
+    */
+    { key: "hr", href: `${base}/hr`, show: caps.hr },
     /* Patients' WhatsApp for whoever has it; the team chat for everybody on the staff. */
     {
       key: "conversations",
@@ -447,6 +457,7 @@ export function Shell({
     expenses: t.nav.expenses,
     claims: t.claims.tab,
     reports: t.nav.reports,
+    hr: t.nav.hr,
   };
   const segmentsOf = (href: string) => href.split(/[?#]/)[0].slice(base.length).split("/").filter(Boolean);
   const here = segmentsOf(pathname);

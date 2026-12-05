@@ -363,6 +363,12 @@ async function buildFixture(su: Client, tag: string, seq: number): Promise<Fixtu
      values ($1, $2, current_date, current_date + 1, $3) returning id`,
     [clinic, member, user]
   );
+  // A rota day (HR, 0136).
+  await q(
+    `insert into rota_days (clinic_id, member_id, on_date, kind, ranges, created_by)
+     values ($1, $2, current_date, 'work', '[["09:00","14:00"]]', $3) returning id`,
+    [clinic, member, user]
+  );
   // A repeating series (0126) and a family (0127).
   await q(
     `insert into appointment_series (clinic_id, patient_id, every, unit, planned, created_by)

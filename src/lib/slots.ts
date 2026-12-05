@@ -8,6 +8,7 @@ export type SlotResult = { startISO: string; doctorMemberId: string | null; room
 
 type Candidate = { id: string | null; working_hours: WeeklyHours | null; default_room_id?: string | null };
 type Busy = { doctor_member_id: string | null; room_id: string | null; starts_at: Date; ends_at: Date };
+type RotaDay = { kind: "work" | "off"; ranges: [string, string][] };
 
 type Inputs = {
   durMin: number;
@@ -19,6 +20,12 @@ type Inputs = {
   rooms: Room[];
   /** Each candidate doctor's days off in the window (0124), as inclusive yyyy-MM-dd ranges. */
   off: Map<string, [string, string][]>;
+  /**
+   * The rota (HR, 0136) for each candidate doctor: member id → yyyy-MM-dd →
+   * that day's hours instead of the usual week, or off. Empty unless the
+   * clinic has the HR module.
+   */
+  rota: Map<string, Map<string, RotaDay>>;
   /**
    * When the services may be booked online (0129): the weekly times all of them
    * allow, and the first and last day. Null where nothing narrows it, and always
@@ -188,6 +195,35 @@ async function loadInputs(
     for (const r of rows) off.set(r.member_id, [...(off.get(r.member_id) ?? []), [r.starts_on, r.ends_on]]);
   }
 
+  /*
+    The rota (HR, 0136): a doctor given different hours on a date is bookable
+    then and only then; one marked off that day is not bookable at all. Read
+    only while the clinic has the module — switched off, its rows stay and the
+    usual week decides again. The licence test is written out rather than
+    imported from lib/features, which the worker's copy of this file cannot
+    reach (worker/features.ts mirrors it).
+  */
+  const rota = new Map<string, Map<string, RotaDay>>();
+  if (doctors.length) {
+    const fromDay = DateTime.fromISO(fromUTC).setZone(opts.tz).toISODate();
+    const toDay = DateTime.fromISO(toUTC).setZone(opts.tz).toISODate();
+    const rows = (
+      await c.query(
+        `select r.member_id, r.on_date::text as on_date, r.kind, r.ranges
+           from rota_days r join clinics cl on cl.id = r.clinic_id
+          where r.clinic_id = $1 and r.member_id = any($2::uuid[]) and r.kind in ('work', 'off')
+            and r.on_date between $3::date and $4::date
+            and coalesce((cl.features->>'hr')::boolean, false)`,
+        [clinicId, doctors.map((d) => d.id), fromDay, toDay]
+      )
+    ).rows as { member_id: string; on_date: string; kind: "work" | "off"; ranges: [string, string][] }[];
+    for (const r of rows) {
+      const days = rota.get(r.member_id) ?? new Map<string, RotaDay>();
+      days.set(r.on_date, { kind: r.kind, ranges: Array.isArray(r.ranges) ? r.ranges : [] });
+      rota.set(r.member_id, days);
+    }
+  }
+
   return {
     durMin: services.reduce((n, s) => n + Number(s.duration_min), 0),
     bufMin: Math.max(...services.map((s) => Number(s.buffer_after_min) || 0)),
@@ -196,6 +232,7 @@ async function loadInputs(
     busy,
     rooms,
     off,
+    rota,
     window,
     firstDay,
     lastDay,
@@ -216,7 +253,7 @@ function slotsForDay(
 ): SlotResult[] {
   if (opts.blockedDates.includes(day.toISODate()!)) return [];
 
-  const { durMin, bufMin, candidates, useUnassigned, busy, rooms, off, window } = input;
+  const { durMin, bufMin, candidates, useUnassigned, busy, rooms, off, rota, window } = input;
   const dayKey = day.toISODate()!;
   // Outside the days a service is booked online (0129), nothing.
   if ((input.firstDay && dayKey < input.firstDay) || (input.lastDay && dayKey > input.lastDay)) return [];
@@ -233,7 +270,12 @@ function slotsForDay(
 
   for (const doc of candidates) {
     if (doc.id && isOffOn(off.get(doc.id), dayKey)) continue;
-    const open_ = effectiveHours(opts.clinicHours, doc.working_hours);
+    // The rota's word for this date, when there is one: off, or these hours (still inside the clinic's).
+    const rotaDay = doc.id ? rota.get(doc.id)?.get(dayKey) : undefined;
+    if (rotaDay?.kind === "off") continue;
+    const open_ = rotaDay
+      ? effectiveHours(opts.clinicHours, { [DAY_KEYS[day.weekday % 7]]: rotaDay.ranges })
+      : effectiveHours(opts.clinicHours, doc.working_hours);
     // A whole visit inside the service's online times, not only its start.
     const hours = window ? withinWindow(open_, window) : open_;
     for (const [open, close] of rangesForDay(hours, day)) {

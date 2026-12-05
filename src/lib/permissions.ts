@@ -167,6 +167,23 @@ export const CAPABILITIES = [
   "reports.treatments",
   "reports.team",
   "reports.messages",
+  /*
+    HR (2026-12-05), the module's two doors.
+
+    `hr` is a person's own side of it: their rota, and later their clock,
+    their leave and their payslips. Everybody on the staff has it — it shows
+    nobody anything about a colleague — so silence in a stored map inherits it
+    (INHERITED below) and every job's defaults include it. The module decides
+    whether it shows at all (features.ts).
+
+    `hr.team` runs everybody's: the team rota, the usual week of every member,
+    and later the attendance board and the approvals. Inherited from
+    `settings.staff`, which already decides who manages the staff, and ticked
+    by hand for anybody else — a head nurse who runs the rota without being
+    handed the staff screen.
+  */
+  "hr",
+  "hr.team",
   "campaigns",
   "automations",
   "ai",
@@ -237,6 +254,7 @@ const REQUIRES: Partial<Record<Capability, Capability[]>> = {
   "reports.treatments": ["reports"],
   "reports.team": ["reports"],
   "reports.messages": ["reports"],
+  "hr.team": ["hr"],
   "invoices.void": ["invoices"],
   "invoices.history": ["invoices"],
   "insurance.claims": ["insurance"],
@@ -310,6 +328,7 @@ export const ACCESS_PRESETS: Record<AccessPreset, Capability[]> = {
     "earnings",
     "stock",
     "reports",
+    "hr",
   ],
   receptionist: [
     "dashboard",
@@ -345,6 +364,7 @@ export const ACCESS_PRESETS: Record<AccessPreset, Capability[]> = {
     */
     "settings",
     "settings.tags",
+    "hr",
   ],
   /*
     The assistant or nurse at the chair: records the visit and the chart, types
@@ -360,6 +380,7 @@ export const ACCESS_PRESETS: Record<AccessPreset, Capability[]> = {
     "documents",
     "documents.manage",
     "stock",
+    "hr",
   ],
   /*
     The accountant: the money and nothing clinical. No patient files and no
@@ -373,6 +394,7 @@ export const ACCESS_PRESETS: Record<AccessPreset, Capability[]> = {
     "expenses",
     "reports",
     "invoices.analytics",
+    "hr",
   ],
   /*
     The practice manager runs the clinic without being its doctor or its owner:
@@ -416,8 +438,10 @@ export const ACCESS_PRESETS: Record<AccessPreset, Capability[]> = {
     "settings.whatsapp",
     "settings.tags",
     "settings.staff",
+    "hr",
+    "hr.team",
   ],
-  other: ["dashboard", "calendar", "patients"],
+  other: ["dashboard", "calendar", "patients", "hr"],
 };
 
 /** What picking a job on the invite form ticks. */
@@ -641,6 +665,14 @@ export function resolveCapabilities(
       from nothing: they did not exist, so silence is no.
     */
     ["reports", caps["invoices.analytics"] || opts.role === "doctor"],
+    /*
+      HR (2026-12-05). A person's own rota is theirs whatever else they hold —
+      it shows them nothing about anybody else — so silence grants it. Running
+      the team's follows whoever already manages the staff. The module still
+      decides whether either shows (maskByFeatures).
+    */
+    ["hr", true],
+    ["hr.team", caps["settings.staff"]],
   ];
   for (const [cap, from] of INHERITED) {
     if (!(cap in ticked) && from) caps[cap] = true;
@@ -812,6 +844,11 @@ export const CAPABILITY_GROUPS: {
   { section: "campaigns", actions: [], area: "growth" },
   { section: "automations", actions: [], area: "growth" },
   { section: "ai", actions: [], area: "growth" },
+  /*
+    HR: a person's own side, and running the team's ticked by hand under it —
+    `manual`, so giving somebody their own rota never also hands them everybody's.
+  */
+  { section: "hr", actions: ["hr.team"], area: "admin", manual: true },
   {
     section: "reports",
     actions: ["reports.appointments", "reports.treatments", "invoices.analytics", "reports.team", "reports.messages"],

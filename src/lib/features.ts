@@ -82,6 +82,13 @@ export const FEATURES = [
   "branches",
   /* The clinic's brand instead of Clinicti's on every page a patient sees. */
   "branding",
+  /*
+    HR (2026-12-05): the rota, and later attendance, leave and payroll. A
+    module like the others, switched on per clinic from the admin picker and
+    off everywhere until it is (OPT_IN_FEATURES) — Yamen: "it should be able
+    to turn it on or off like other modules".
+  */
+  "hr",
 ] as const;
 
 export type Feature = (typeof FEATURES)[number];
@@ -120,6 +127,8 @@ export const OPT_IN_FEATURES = new Set<Feature>([
   */
   "branches",
   "branding",
+  // New in 2026-12-05 and sold to nobody yet: a clinic whose row is silent never asked for it.
+  "hr",
 ]);
 
 /**
@@ -189,6 +198,8 @@ const FEATURE_CAPS: Record<Feature, Capability[]> = {
   automations_advanced: [],
   branches: [],
   branding: [],
+  // Off, the rota and everything after it are gone from every member, whatever their stored access says.
+  hr: ["hr", "hr.team"],
 };
 
 /**

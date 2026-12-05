@@ -24,6 +24,7 @@ import {
   GitBranch,
   Building2,
   Palette,
+  BriefcaseBusiness,
 } from "lucide-react";
 import { Tooth } from "@/components/ui/tooth-icon";
 
@@ -47,6 +48,7 @@ export const FEATURE_ICONS: Record<Feature, React.ComponentType<{ className?: st
   automations_advanced: GitBranch,
   branches: Building2,
   branding: Palette,
+  hr: BriefcaseBusiness,
 };
 const icons = FEATURE_ICONS;
 

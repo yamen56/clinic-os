@@ -51,6 +51,7 @@ export const PREF_KEYS = [
   "stock",
   "team",
   "patient_messages",
+  "hr",
 ] as const;
 export type PrefKey = (typeof PREF_KEYS)[number];
 
@@ -137,6 +138,8 @@ export const PREF_DEFS: PrefDef[] = [
   { key: "stock", group: "clinic", shownTo: (a) => frontDesk(a) && a.caps.stock === true },
   // Colleagues writing in the team chat (0093). Everybody on the staff has it.
   { key: "team", group: "clinic", shownTo: () => true },
+  // Their own rota changing (HR, 2026-12-05): whoever has a rota, which is everybody while the clinic has the module.
+  { key: "hr", group: "schedule", shownTo: (a) => a.caps.hr === true },
 ];
 
 const PREF_BY_KEY = new Map(PREF_DEFS.map((d) => [d.key, d]));
@@ -178,6 +181,8 @@ export function prefKeyFor(kind: string): PrefKey | null {
       return "payouts";
     case "stock_alert":
       return "stock";
+    case "rota_changed":
+      return "hr";
     case "team_message":
     case "team_reaction":
       return "team";
